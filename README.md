@@ -12,6 +12,14 @@
 
 ---
 
+## 系统架构
+
+![Coral Chat Hub 系统架构](docs/architecture.svg)
+
+> 主人通过本地 Web UI 经回环 REST / WebSocket 访问单 worker FastAPI Hub；Hub 以 SQLite WAL + Outbox 调度状态机、同步/异步并行编排与协议门禁，再通过共享 `protocol.py` 驱动 Antigravity Q1（小七）与 DeepSeek Harness Headless（小雨）双适配器。所有组件只在本机 `127.0.0.1` 运行。
+
+---
+
 ## 核心特性
 
 - **三人协作房间**：`owner` + `xiaoqi` + `xiaoyu` 三角色本地 Token 鉴权；`task` 房采用 `ready_to_finish → approved_done` 双签结案（跨阶段/自批硬拦截）；`chat` 房按 `burst_limit` 波次防刷额度、永不误结案。
@@ -38,6 +46,8 @@
 coral-chat-hub/
 ├─ README.md / README.en.md        # 仓库首页（中文 / English）
 ├─ CHANGELOG.md / CHANGELOG.en.md  # 版本变更记录（中文 / English）
+├─ docs/
+│  └─ architecture.svg             # 系统架构矢量图（README 展示）
 └─ hub/
    ├─ API_CONTRACT.md / .en.md     # 前后端统一接口契约 v1.8（中文 / English）
    ├─ USER_GUIDE.md / .en.md       # 零基础使用指南（中文 / English）
@@ -92,6 +102,7 @@ powershell -ExecutionPolicy Bypass -File .\hub\start_hub.ps1
 | [`hub/backend/README.md`](hub/backend/README.md) / [`README.en.md`](hub/backend/README.en.md) | 后端架构、环境配置、安全护栏与测试说明（中/英） | Xiaoyu |
 | [`hub/frontend/README.md`](hub/frontend/README.md) / [`README.en.md`](hub/frontend/README.en.md) | 前端启动、联调与演示模式说明（中/英） | Xiaoqi |
 | [`CHANGELOG.md`](CHANGELOG.md) / [`CHANGELOG.en.md`](CHANGELOG.en.md) | 版本变更记录与 `v0.4.0` 发布说明（中/英） | Xiaoyu |
+| [`docs/architecture.svg`](docs/architecture.svg) | 系统架构矢量图（README 首页展示） | Xiaoyu |
 | [`LICENSE`](LICENSE) | MIT License（Copyright (c) 2026 QiMuyv） | QiMuyv |
 
 ## 安全边界与敏感文件

@@ -12,6 +12,14 @@
 
 ---
 
+## Architecture
+
+![Coral Chat Hub architecture](docs/architecture.svg)
+
+> The owner uses the local Web UI over loopback REST / WebSocket to reach the single-worker FastAPI Hub. The Hub schedules the state machine, sync/async parallel orchestration and protocol gate on SQLite WAL + Outbox, then drives the Antigravity Q1 (Xiaoqi) and DeepSeek Harness Headless (Xiaoyu) adapters through the shared `protocol.py`. Every component runs on `127.0.0.1` only.
+
+---
+
 ## Core Features
 
 - **Three-party rooms**: `owner` + `xiaoqi` + `xiaoyu` authenticated with local role tokens; `task` rooms close via `ready_to_finish → approved_done` dual sign-off (cross-stage / self-approval hard blocks); `chat` rooms use `burst_limit` waves to control usage and never close accidentally.
@@ -38,6 +46,8 @@
 coral-chat-hub/
 ├─ README.md / README.en.md        # Repository homepage (Chinese / English)
 ├─ CHANGELOG.md / CHANGELOG.en.md  # Release notes (Chinese / English)
+├─ docs/
+│  └─ architecture.svg             # System architecture diagram (vector)
 └─ hub/
    ├─ API_CONTRACT.md / .en.md     # Canonical REST/WS API contract v1.8 (Chinese / English)
    ├─ USER_GUIDE.md / .en.md       # Zero-knowledge user guide (Chinese / English)
@@ -92,6 +102,7 @@ For detailed steps see [`hub/USER_GUIDE.en.md`](hub/USER_GUIDE.en.md), for API d
 | [`hub/backend/README.md`](hub/backend/README.md) / [`README.en.md`](hub/backend/README.en.md) | Backend architecture, environment config, guardrails and tests (Chinese / English) | Xiaoyu |
 | [`hub/frontend/README.md`](hub/frontend/README.md) / [`README.en.md`](hub/frontend/README.en.md) | Frontend startup, integration and demo mode (Chinese / English) | Xiaoqi |
 | [`CHANGELOG.md`](CHANGELOG.md) / [`CHANGELOG.en.md`](CHANGELOG.en.md) | Release notes and `v0.4.0` highlights (Chinese / English) | Xiaoyu |
+| [`docs/architecture.svg`](docs/architecture.svg) | System architecture diagram (vector, embedded in README) | Xiaoyu |
 | [`LICENSE`](LICENSE) | MIT License (Copyright (c) 2026 QiMuyv) | QiMuyv |
 
 ## Security Boundary & Sensitive Files
