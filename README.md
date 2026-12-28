@@ -102,6 +102,36 @@ powershell -ExecutionPolicy Bypass -File .\hub\start_hub.ps1
 - 权限三档（`read_only` / `workspace_rw` / `full_rw`）为房间级声明与适配器层约束；其中 Xiaoyu 的 DSH Headless 为进程级参数（`--permission-mode` + `--approval-policy never`），Xiaoqi 的 Q1 侧为提示词软约束 + 事后核对。
 - 本仓库为**脱敏公开版**：仅包含通用源码、双语文档与配置模板，不包含任何本机绝对路径、个人数据、真实密钥或内部文档；本地部署时请自行配置环境并妥善保管运行时数据。
 
+## Windows 工作区权限排障（Win32 5 / WRITE_OWNER）
+
+当 DeepSeek Harness 的 `workspace-write` 沙箱在执行 PowerShell/命令前报：
+
+```text
+sandbox-local: windows-acl workspace grant failed: Win32Error: SetNamedSecurityInfoW failed (Win32 5):
+grantWrite(<project-root>\rooms\<room_id>\workspace)
+```
+
+说明 `rooms\` 所在卷（常见于非系统盘，如 `D:`）给普通用户的继承权限只有 `Modify`（包含 `WRITE_DAC`，**不包含 `WRITE_OWNER`**）。Windows 的 Medium Integrity 令牌会过滤掉高权限组的 FullControl，而目录所有者身份默认只隐式授予 `WRITE_DAC`、不隐式授予 `WRITE_OWNER`；DSH 沙箱启动前动态写入工作区授权需要同时具备两者，因此命令尚未执行就被拦下。注意：只给单个 `workspace` 目录补权限**不会继承**给未来新建的房间；必须从 `rooms\` 源头修复。
+
+**推荐根治（先备份，仅作用于 `rooms\` 目录）**：
+
+```powershell
+# 1) 备份 rooms 目录当前权限（可保存到任意安全位置）
+icacls "<project-root>\rooms" /save "<backup-file>.acl"
+
+# 2) 给当前用户授予 rooms 目录可继承的 FullControl（替换当前用户在该目录的显式项）
+icacls "<project-root>\rooms" /grant:r "<DOMAIN\USER>:(OI)(CI)F"
+
+# 3) 验证：rooms 与已有 workspace 均应出现当前用户的 (OI)(CI)(F) / (I)(OI)(CI)(F)
+icacls "<project-root>\rooms"
+icacls "<project-root>\rooms\<room_id>\workspace"
+
+# 4) 如需回滚：移除本次添加的显式授权（其继承项会自动回收）
+icacls "<project-root>\rooms" /remove:g "<DOMAIN\USER>"
+```
+
+完成后无需修改业务代码，已有与新房间的 `workspace\` 都会自动继承 `FullControl`（含 `WRITE_OWNER`）；建议重新运行一次工作区命令确认 `SetNamedSecurityInfoW` 报错消失。若希望完全不动 ACL，也可在 ⚙️ 设置 → 存储位置把 `CORAL_HUB_ROOMS_DIR` 迁到用户主目录下（通常天然带 FullControl）：需手动复制已有 `rooms\` 并重启 `start_hub.ps1`（首版不自动迁移），详见 [`hub/USER_GUIDE.md`](hub/USER_GUIDE.md)。
+
 ## 版本与决策记录
 
 - 后端 `GET /api/health` 版本：`1.1.0`；接口契约：`hub/API_CONTRACT.md` v1.8。

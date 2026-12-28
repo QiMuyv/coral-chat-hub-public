@@ -150,7 +150,39 @@ No hub restart is needed. Switching model tier triggers a fresh persistent sessi
 | New stage started a fresh session | Backend wasn't restarted, model switched, or session was previously archived | Restart `start_hub.ps1` so room-scoped retention applies |
 | Port 8765/5173 already in use | Previous launcher window still running | Close the old PowerShell window first |
 | Xiao Qi turn hits `PAUSED_ERROR` | Antigravity restarted and old port expired | Open Antigravity, send a message (or run `sync_q1_bridge.py`), then click **▶ 启动/恢复** |
+| Xiao Yu `workspace_rw` hits `SetNamedSecurityInfoW failed (Win32 5)` | Non-system drive `rooms\` inherits `Modify` only (lacks `WRITE_OWNER`) | Follow **Windows Non-System-Drive Workspace Permission Fix** below |
 | Want zero-cost offline testing | Testing without spending quota | Choose `mock` adapters when creating a room, or use **演示模式 (Demo Mode)** |
+
+### Windows Non-System-Drive Workspace Permission Fix (`Win32 5 / WRITE_OWNER`)
+
+- **Typical error**:
+  ```text
+  sandbox-local: windows-acl workspace grant failed: Win32Error: SetNamedSecurityInfoW failed (Win32 5):
+  grantWrite(<project-root>\rooms\<room_id>\workspace).
+  The command did not run
+  ```
+- **Why does it block Xiao Yu (DSH) but not Xiao Qi (Antigravity)?**
+  - DeepSeek Harness `workspace-write` invokes Win32 `SetNamedSecurityInfoW` before running commands to provision workspace ACLs, requiring the caller token to hold both **`WRITE_DAC` and `WRITE_OWNER`**;
+  - Non-system Windows drives (e.g., `D:\` / `E:\`) commonly grant `Authenticated Users` only `Modify` (includes `WRITE_DAC`, **lacks `WRITE_OWNER`**). Under a filtered Medium-Integrity token, Administrators `FullControl` is not active, and NTFS ownership alone grants implicit `WRITE_DAC` but **not** implicit `WRITE_OWNER`;
+  - Antigravity Q1 does not run that pre-launch ACL provisioning step, so it works with normal `Modify` access.
+  - **Note**: Granting a non-inheritable ACE to a single `workspace` only fixes that one room — newly created rooms will still inherit `Modify` from `rooms\` and hit the same error again.
+- **Recommended permanent fix (grant inheritable `FullControl` on `rooms\` once)**:
+  1. **Back up existing ACLs first** (store outside Git):
+     ```powershell
+     icacls "<project-root>\rooms" /save "<backup-dir>\rooms_acl_before.icacls" /t /c
+     ```
+  2. **Grant inheritable `FullControl` for your user on `rooms\` only** (never modifies the drive root):
+     ```powershell
+     icacls "<project-root>\rooms" /grant:r "<DOMAIN\USER>:(OI)(CI)F"
+     ```
+     (Check `<DOMAIN\USER>` with `whoami`.)
+  3. **Verify inheritance**: Run `icacls "<project-root>\rooms\<room_id>\workspace"` and confirm `<DOMAIN\USER>:(I)(OI)(CI)(F)` appears (applies to existing and future rooms automatically).
+  4. **Rollback** (if you ever want to undo this explicit ACE):
+     ```powershell
+     icacls "<project-root>\rooms" /remove:g "<DOMAIN\USER>"
+     ```
+  5. **End-to-end check**: Switch the room back to **`workspace_rw`** and run a quick PowerShell command via Xiao Yu to confirm `Win32 5` is gone.
+- **Alternative (no ACL changes)**: Move `CORAL_HUB_ROOMS_DIR` under your user profile (e.g., `%USERPROFILE%\CoralRooms`) in **⚙️ Settings → Storage Paths**, manually copy existing `rooms\`, and restart `start_hub.ps1`.
 
 ---
 

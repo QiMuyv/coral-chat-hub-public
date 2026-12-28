@@ -150,7 +150,39 @@ powershell -ExecutionPolicy Bypass -File .\hub\start_hub.ps1
 | 结案后再开新阶段还是建了新会话 | 后端未重启，或模型档位切换 / 旧会话曾被归档 | 重启 `start_hub.ps1` 后，新结案与新阶段即会保持「房间在会话就在」 |
 | 启动脚本报错「端口 8765/5173 已被占用」 | 上一次的窗口没关掉 | 关掉旧的 PowerShell 窗口再启动 |
 | 小七回合报 `PAUSED_ERROR` 连不上 Q1 | 重启过 Antigravity 导致旧端口失效 | 在 Antigravity 里让小七运行 `sync_q1_bridge.py` 刷新桥接，再点 **「▶ 启动/恢复」** |
+| 小雨 `workspace_rw` 报 `SetNamedSecurityInfoW failed (Win32 5)` | 非系统盘 `rooms\` 仅继承 `Modify`（缺 `WRITE_OWNER`） | 见下方 **「Windows 非系统盘工作区权限排障」** 一次性修复 `rooms\` 继承权限 |
 | 想离线试玩不花任何额度 | 建房时把小七和小雨都选成 **`mock · 本地模拟测试`**，或切到 **「演示模式」** | 0 消耗体验完整流程！ |
+
+### Windows 非系统盘工作区权限排障（`Win32 5 / WRITE_OWNER`）
+
+- **典型报错**：
+  ```text
+  sandbox-local: windows-acl workspace grant failed: Win32Error: SetNamedSecurityInfoW failed (Win32 5):
+  grantWrite(<project-root>\rooms\<room_id>\workspace).
+  The command did not run
+  ```
+- **为什么只拦小雨、不拦小七？**
+  - DeepSeek Harness 的 `workspace-write` 沙箱在启动命令前会调用 Win32 API `SetNamedSecurityInfoW` 动态写入工作区 ACL，要求当前用户令牌同时具备 **`WRITE_DAC` 与 `WRITE_OWNER`**；
+  - Windows 非系统盘（如 `D:\` / `E:\`）根部默认只给 `Authenticated Users` 分配 `Modify`（含 `WRITE_DAC`，**不含 `WRITE_OWNER`**）；普通 Medium Integrity 令牌经 UAC 过滤后不会算入管理员组 `FullControl`，而目录 Owner 身份默认只隐式赋予 `WRITE_DAC`、**不隐式赋予 `WRITE_OWNER`**；
+  - Antigravity Q1 侧不走这条动态写 ACL 链路，只要普通读写权限即可运行，因此表现为「只拦小雨、不拦小七」。
+  - **注意**：只给单个 `workspace` 添加不带 `(OI)(CI)` 继承标志的权限只能修好当前房，后续新建房间仍会从 `rooms\` 继承 `Modify` 并复发。
+- **推荐根治（方案 1 · 一次性修复 `rooms\` 继承权限）**：
+  1. **先备份现有 ACL**（保存在安全目录，不要提交到 Git）：
+     ```powershell
+     icacls "<project-root>\rooms" /save "<backup-dir>\rooms_acl_before.icacls" /t /c
+     ```
+  2. **给 `rooms\` 添加当前用户可继承的 `FullControl`**（仅影响 `rooms\` 及子项，不动盘符根）：
+     ```powershell
+     icacls "<project-root>\rooms" /grant:r "<DOMAIN\USER>:(OI)(CI)F"
+     ```
+     （`<DOMAIN\USER>` 可通过 `whoami` 获取。）
+  3. **验证继承**：执行 `icacls "<project-root>\rooms\<room_id>\workspace"`，确认出现 `<DOMAIN\USER>:(I)(OI)(CI)(F)`（已有房间与未来新建房间均自动继承）。
+  4. **回滚命令**（如需撤销本次显式授权）：
+     ```powershell
+     icacls "<project-root>\rooms" /remove:g "<DOMAIN\USER>"
+     ```
+  5. **端到端复测**：将房间切回 **`workspace_rw`** 后，让小雨运行一次 PowerShell 脚本验证输出正常且不再报 `Win32 5`。
+- **替代方案（不想改 ACL）**：在 **⚙️ 设置 → 存储位置** 中将 `CORAL_HUB_ROOMS_DIR` 改到用户主目录下天生带 `FullControl` 的目录（如 `%USERPROFILE%\CoralRooms`），手动迁移已有 `rooms\` 后重启 `start_hub.ps1` 即可。
 
 ---
 

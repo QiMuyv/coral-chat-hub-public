@@ -102,6 +102,36 @@ For detailed steps see [`hub/USER_GUIDE.en.md`](hub/USER_GUIDE.en.md), for API d
 - The three permission modes (`read_only` / `workspace_rw` / `full_rw`) are room-level declarations plus adapter-layer constraints: Xiaoyu's DSH Headless uses process-level flags (`--permission-mode` + `--approval-policy never`), while Xiaoqi's Q1 side relies on prompt-level soft constraints plus post-hoc verification.
 - This repository is a **sanitized public edition**: it contains only generic source code, bilingual docs, and config templates—no local absolute paths, personal data, real secrets, or internal documents. Configure your local environment and protect runtime data yourself.
 
+## Windows Workspace Permission Troubleshooting (Win32 5 / WRITE_OWNER)
+
+If the DeepSeek Harness `workspace-write` sandbox fails before running a PowerShell command with:
+
+```text
+sandbox-local: windows-acl workspace grant failed: Win32Error: SetNamedSecurityInfoW failed (Win32 5):
+grantWrite(<project-root>\rooms\<room_id>\workspace)
+```
+
+the `rooms\` directory (commonly on a non-system drive such as `D:`) inherits only `Modify` for regular users—it includes `WRITE_DAC` but **not `WRITE_OWNER`**. Under a filtered Medium-Integrity token, elevated-group FullControl is removed, and directory ownership alone implicitly grants `WRITE_DAC` but not `WRITE_OWNER`. DSH's pre-launch workspace grant needs both rights, so the command is blocked before it starts. Fixing a single `workspace` folder **is not inherited** by future rooms; fix the `rooms\` directory at the source.
+
+**Recommended root fix (back up first; affects only the `rooms\` directory)**:
+
+```powershell
+# 1) Back up the current permissions of rooms/ (choose any safe location)
+icacls "<project-root>\rooms" /save "<backup-file>.acl"
+
+# 2) Grant the current user inheritable FullControl on rooms/ (replaces that user's explicit entry there)
+icacls "<project-root>\rooms" /grant:r "<DOMAIN\USER>:(OI)(CI)F"
+
+# 3) Verify: rooms/ and existing workspaces should show (OI)(CI)(F) / (I)(OI)(CI)(F) for the current user
+icacls "<project-root>\rooms"
+icacls "<project-root>\rooms\<room_id>\workspace"
+
+# 4) Roll back if needed: remove the explicit grant added above (inherited entries are removed automatically)
+icacls "<project-root>\rooms" /remove:g "<DOMAIN\USER>"
+```
+
+No application code changes are required; existing and newly created room workspaces inherit `FullControl` (including `WRITE_OWNER`) automatically. Re-run a workspace command to confirm the `SetNamedSecurityInfoW` error is gone. If you prefer not to change ACLs, move `CORAL_HUB_ROOMS_DIR` under your user profile via ⚙️ Settings → Storage Paths (usually FullControl by default): copy existing `rooms\` manually and restart `start_hub.ps1` (the first version does not auto-migrate); see [`hub/USER_GUIDE.en.md`](hub/USER_GUIDE.en.md).
+
 ## Version & Decision Record
 
 - Backend `GET /api/health` version: `1.1.0`; API contract: `hub/API_CONTRACT.md` v1.8.
