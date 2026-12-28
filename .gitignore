@@ -1,0 +1,58 @@
+# ============================================================
+# Coral Chat Hub - repository .gitignore
+# 原则：只跟踪源码/文档/配置模板；密钥、运行时数据、依赖、构建产物与日志一律不入库
+# ============================================================
+
+# --- 敏感配置（绝不入库）---
+.env
+.env/
+.env.*
+**/.env
+**/.env.*
+*.local.json
+**/tokens.local.json
+**/q1_bridge.local.json
+
+# --- 数据库 / 运行时数据 ---
+**/coral_hub.db
+**/coral_hub.db-*
+**/*.sqlite
+**/*.sqlite3
+hub/data/
+hub/.env/
+
+# --- 项目运行时与历史归档目录（根）---
+/archive/
+/backups/
+/inbox/
+/rooms/
+/tasks/
+
+# --- 日志 / 缓存 ---
+*.log
+**/__pycache__/
+**/*.pyc
+**/.pytest_cache/
+**/.coral_cache/
+
+# --- 依赖 / 构建产物 ---
+.venv/
+**/.venv/
+**/node_modules/
+hub/frontend/dist/
+**/dist/
+
+# --- 其他敏感 / 临时文件 ---
+**/dsh_home/
+*.pem
+*.key
+*.pfx
+*.secret*
+*Diary*.md
+*diary*.md
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# --- 模板白名单（唯一允许入库的 env 示例）---
+!hub/backend/.env.example

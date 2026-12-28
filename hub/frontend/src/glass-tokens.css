@@ -1,0 +1,373 @@
+/* Coral Chat Hub — Wave 3 Live Apple iOS 27 Liquid Glass Tokens
+ * Single-writer: xiaoqi (P1)
+ * Ported from R-20261227-05 Wave 2 prototype (118/118 WCAG AA verified).
+ * Includes full backwards-compatible aliases for existing Hub CSS variables.
+ * Zero external requests. System font stacks only.
+ */
+
+:root {
+  /* Typography */
+  --font-sans: "Segoe UI Variable Text", "Segoe UI", "SF Pro Text", "PingFang SC",
+    "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei",
+    system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "Cascadia Code", "JetBrains Mono", "SFMono-Regular",
+    Consolas, "Liberation Mono", Menlo, monospace;
+
+  /* WWDC26 Concentric Corner Radii */
+  --radius-sm: 10px;
+  --radius-md: 16px;
+  --radius-lg: 24px;
+  --radius-pill: 9999px;
+  --radius-concentric-outer: 24px;
+  --radius-concentric-inner: 15px;
+  --radius-bubble: 20px;
+  --radius-bubble-tail: 7px;
+
+  /* iOS 27 Continuous Liquid Glass Slider (0=clear, 50=default, 100=tinted) */
+  --glass-tint-level: 50;
+
+  /* Motion (compositor-friendly transform + opacity only) */
+  --motion-fast: 160ms;
+  --motion-base: 240ms;
+  --motion-pulse: 1800ms;
+  --motion-wait: 2600ms;
+  --motion-sweep: 2600ms;
+  --ease-standard: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-out-soft: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-apple: cubic-bezier(0.25, 0.1, 0.25, 1);
+  --ease-spring: cubic-bezier(0.32, 1.18, 0.44, 1);
+}
+
+/* ==========================================================================
+ * Theme: Dark (Default — Deep Abyssal Coral Night · iOS 27 Liquid Glass)
+ * ========================================================================== */
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* Canvas & restrained iOS wallpaper aurora light pools */
+  --coral-bg-0: #050a14;
+  --coral-bg-1: #0b1426;
+  --coral-bg-glow-a: rgba(114, 108, 255, 0.30);
+  --coral-bg-glow-b: rgba(34, 211, 238, 0.24);
+  --coral-bg-glow-c: rgba(244, 114, 182, 0.18);
+  --coral-bg-glow-d: rgba(56, 128, 255, 0.20);
+
+  /* Typography inks */
+  --coral-text-strong: #f6f9ff;
+  --coral-text: #e6ecf8;
+  --coral-text-muted: #b0c0da;
+
+  /* Brand & semantic accents */
+  --coral-accent: #95a6ff;
+  --coral-accent-2: #5eead4;
+  --coral-focus-ring: #7dd3fc;
+
+  /* Structural borders */
+  --coral-border-subtle: rgba(212, 228, 255, 0.14);
+  --coral-border-strong: rgba(212, 228, 255, 0.30);
+
+  /* Continuous glass channel math (level 0 -> 100) */
+  --lg-tint-rgb: 12, 20, 38;
+  --lg-alpha-min: 0.44;
+  --lg-alpha-max: 0.90;
+  --lg-strong-min: 0.66;
+  --lg-strong-max: 0.95;
+  --lg-blur-min: 14px;
+  --lg-blur-max: 24px;
+  --lg-sat-min: 155%;
+  --lg-sat-max: 190%;
+
+  --lg-tint: rgba(
+    var(--lg-tint-rgb),
+    calc(var(--lg-alpha-min) + (var(--lg-alpha-max) - var(--lg-alpha-min)) * var(--glass-tint-level, 50) / 100)
+  );
+  --lg-tint-strong: rgba(
+    var(--lg-tint-rgb),
+    calc(var(--lg-strong-min) + (var(--lg-strong-max) - var(--lg-strong-min)) * var(--glass-tint-level, 50) / 100)
+  );
+  --lg-blur: calc(var(--lg-blur-min) + (var(--lg-blur-max) - var(--lg-blur-min)) * var(--glass-tint-level, 50) / 100);
+  --lg-saturate: calc(var(--lg-sat-min) + (var(--lg-sat-max) - var(--lg-sat-min)) * var(--glass-tint-level, 50) / 100);
+
+  --lg-solid-bg: #10192c;
+  --lg-solid-border: rgba(196, 216, 248, 0.28);
+  --lg-stroke: rgba(255, 255, 255, 0.14);
+  --lg-highlight:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.26),
+    inset 1px 0 0 0 rgba(255, 255, 255, 0.07),
+    inset 0 -1px 0 0 rgba(125, 211, 252, 0.09);
+  --lg-shadow:
+    0 20px 52px -18px rgba(1, 5, 16, 0.72),
+    0 6px 18px -6px rgba(2, 6, 18, 0.44);
+  --lg-specular-edge: linear-gradient(
+    145deg,
+    rgba(255, 255, 255, 0.36) 0%,
+    rgba(199, 210, 254, 0.12) 32%,
+    rgba(255, 255, 255, 0.04) 64%,
+    rgba(125, 211, 252, 0.22) 100%
+  );
+  --lg-sheen: linear-gradient(
+    155deg,
+    rgba(255, 255, 255, 0.08) 0%,
+    rgba(255, 255, 255, 0.01) 44%,
+    rgba(186, 230, 253, 0.04) 100%
+  );
+  --lg-sheen-opacity: 1;
+
+  /* Agent & semantic tokens */
+  --agent-xiaoqi: #c084fc;
+  --agent-xiaoqi-text: #ede9fe;
+  --agent-xiaoqi-glow: rgba(244, 114, 182, 0.42);
+  --agent-xiaoqi-soft: rgba(192, 132, 252, 0.19);
+  --agent-xiaoyu: #38bdf8;
+  --agent-xiaoyu-text: #e0f2fe;
+  --agent-xiaoyu-glow: rgba(45, 212, 191, 0.38);
+  --agent-xiaoyu-soft: rgba(56, 189, 248, 0.19);
+  --agent-owner: #fbbf24;
+  --agent-system: #94a3b8;
+
+  /* Bubbles */
+  --msg-owner-bg: rgba(44, 36, 19, 0.78);
+  --msg-owner-border: rgba(251, 191, 36, 0.30);
+  --msg-owner-bloom: rgba(251, 191, 36, 0.12);
+  --msg-xiaoqi-bg: rgba(26, 21, 50, 0.78);
+  --msg-xiaoqi-border: rgba(192, 132, 252, 0.30);
+  --msg-xiaoqi-bloom: rgba(192, 132, 252, 0.13);
+  --msg-xiaoyu-bg: rgba(12, 31, 49, 0.78);
+  --msg-xiaoyu-border: rgba(56, 189, 248, 0.30);
+  --msg-xiaoyu-bloom: rgba(56, 189, 248, 0.13);
+  --msg-system-bg: rgba(15, 24, 42, 0.80);
+  --msg-system-border: rgba(148, 163, 184, 0.25);
+  --msg-inset-top: rgba(255, 255, 255, 0.16);
+
+  /* Controls & cards */
+  --lg-btn-bg: rgba(255, 255, 255, 0.07);
+  --lg-btn-bg-hover: rgba(255, 255, 255, 0.14);
+  --lg-btn-border: rgba(255, 255, 255, 0.14);
+  --lg-input-bg: rgba(7, 12, 24, 0.66);
+  --lg-surface-card: rgba(22, 31, 54, 0.66);
+  --lg-surface-card-hover: rgba(34, 45, 76, 0.78);
+  --lg-surface-sub: rgba(9, 15, 28, 0.56);
+  --lg-group-bg: rgba(255, 255, 255, 0.05);
+  --lg-group-border: rgba(255, 255, 255, 0.11);
+  --lg-slider-track: rgba(255, 255, 255, 0.16);
+  --lg-slider-thumb: #f8fbff;
+  --lg-primary-bg: linear-gradient(135deg, #4f46e5 0%, #7c3aed 52%, #0369a1 100%);
+  --lg-primary-fg: #ffffff;
+  --lg-backdrop: rgba(4, 8, 18, 0.66);
+  --coral-code-bg: rgba(5, 10, 20, 0.84);
+  --coral-code-text: #e2ecff;
+
+  /* Status text colors */
+  --status-ok-bg: rgba(34, 197, 94, 0.18);
+  --status-ok-bd: rgba(52, 211, 153, 0.44);
+  --status-ok-fg: #bbf7d0;
+  --status-info-bg: rgba(56, 189, 248, 0.18);
+  --status-info-bd: rgba(56, 189, 248, 0.46);
+  --status-info-fg: #bae6fd;
+  --status-warn-bg: rgba(234, 179, 8, 0.16);
+  --status-warn-bd: rgba(250, 204, 21, 0.46);
+  --status-warn-fg: #fef08a;
+  --status-err-bg: rgba(239, 68, 68, 0.18);
+  --status-err-bd: rgba(251, 113, 133, 0.56);
+  --status-err-fg: #fecaca;
+  --status-task-bg: rgba(167, 139, 250, 0.18);
+  --status-task-bd: rgba(192, 132, 252, 0.44);
+  --status-task-fg: #e9d5ff;
+  --status-chat-bg: rgba(16, 185, 129, 0.18);
+  --status-chat-bd: rgba(52, 211, 153, 0.46);
+  --status-chat-fg: #a7f3d0;
+  --status-draft-bg: rgba(148, 163, 196, 0.15);
+  --status-draft-bd: rgba(186, 204, 230, 0.30);
+  --status-draft-fg: #dbe5f5;
+
+  /* Backwards-compatible aliases used by existing App.jsx inline styles */
+  --bg-deep: var(--coral-bg-0);
+  --bg-panel: var(--lg-solid-bg);
+  --bg-card: var(--lg-surface-card);
+  --bg-hover: var(--lg-surface-card-hover);
+  --border: var(--coral-border-subtle);
+  --text-main: var(--coral-text);
+  --text-muted: var(--coral-text-muted);
+  --xiaoqi: #c084fc;
+  --xiaoqi-pink: #f472b6;
+  --xiaoqi-gold: #fbbf24;
+  --xiaoyu: #38bdf8;
+  --xiaoyu-deep: #0284c7;
+  --owner: #f59e0b;
+  --danger: #fb7185;
+  --success: #34d399;
+  --warn: #facc15;
+}
+
+[data-theme="dark"][data-glass-level="clear"] {
+  --lg-stroke: rgba(255, 255, 255, 0.22);
+  --lg-sheen-opacity: 1;
+}
+
+[data-theme="dark"][data-glass-level="tinted"] {
+  --lg-stroke: rgba(255, 255, 255, 0.12);
+  --lg-sheen-opacity: 0.52;
+}
+
+/* ==========================================================================
+ * Theme: Light (Pearl Daylight Glass · iOS 27 Liquid Glass)
+ * ========================================================================== */
+[data-theme="light"] {
+  color-scheme: light;
+
+  --coral-bg-0: #ecf2fb;
+  --coral-bg-1: #dfe9f7;
+  --coral-bg-glow-a: rgba(129, 140, 248, 0.28);
+  --coral-bg-glow-b: rgba(56, 189, 248, 0.26);
+  --coral-bg-glow-c: rgba(244, 114, 182, 0.18);
+  --coral-bg-glow-d: rgba(45, 212, 191, 0.18);
+
+  --coral-text-strong: #0f172a;
+  --coral-text: #1e293b;
+  --coral-text-muted: #425268;
+
+  --coral-accent: #4338ca;
+  --coral-accent-2: #0f766e;
+  --coral-focus-ring: #0369a1;
+
+  --coral-border-subtle: rgba(15, 23, 42, 0.11);
+  --coral-border-strong: rgba(15, 23, 42, 0.24);
+
+  --lg-tint-rgb: 255, 255, 255;
+  --lg-alpha-min: 0.46;
+  --lg-alpha-max: 0.92;
+  --lg-strong-min: 0.72;
+  --lg-strong-max: 0.96;
+  --lg-blur-min: 14px;
+  --lg-blur-max: 26px;
+  --lg-sat-min: 160%;
+  --lg-sat-max: 195%;
+
+  --lg-tint: rgba(
+    var(--lg-tint-rgb),
+    calc(var(--lg-alpha-min) + (var(--lg-alpha-max) - var(--lg-alpha-min)) * var(--glass-tint-level, 50) / 100)
+  );
+  --lg-tint-strong: rgba(
+    var(--lg-tint-rgb),
+    calc(var(--lg-strong-min) + (var(--lg-strong-max) - var(--lg-strong-min)) * var(--glass-tint-level, 50) / 100)
+  );
+  --lg-blur: calc(var(--lg-blur-min) + (var(--lg-blur-max) - var(--lg-blur-min)) * var(--glass-tint-level, 50) / 100);
+  --lg-saturate: calc(var(--lg-sat-min) + (var(--lg-sat-max) - var(--lg-sat-min)) * var(--glass-tint-level, 50) / 100);
+
+  --lg-solid-bg: #f8fbff;
+  --lg-solid-border: rgba(15, 23, 42, 0.16);
+  --lg-stroke: rgba(255, 255, 255, 0.80);
+  --lg-highlight:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.96),
+    inset 1px 0 0 0 rgba(255, 255, 255, 0.72),
+    inset 0 -1px 0 0 rgba(15, 23, 42, 0.06);
+  --lg-shadow:
+    0 18px 46px -18px rgba(15, 23, 42, 0.20),
+    0 6px 16px -6px rgba(15, 23, 42, 0.10);
+  --lg-specular-edge: linear-gradient(
+    145deg,
+    rgba(255, 255, 255, 0.96) 0%,
+    rgba(99, 102, 241, 0.20) 36%,
+    rgba(15, 23, 42, 0.06) 66%,
+    rgba(14, 165, 233, 0.24) 100%
+  );
+  --lg-sheen: linear-gradient(
+    155deg,
+    rgba(255, 255, 255, 0.36) 0%,
+    rgba(255, 255, 255, 0.06) 44%,
+    rgba(255, 255, 255, 0.20) 100%
+  );
+  --lg-sheen-opacity: 1;
+
+  --agent-xiaoqi: #6d28d9;
+  --agent-xiaoqi-text: #4c1d95;
+  --agent-xiaoqi-glow: rgba(219, 39, 119, 0.24);
+  --agent-xiaoqi-soft: rgba(109, 40, 217, 0.11);
+  --agent-xiaoyu: #0369a1;
+  --agent-xiaoyu-text: #0c4a6e;
+  --agent-xiaoyu-glow: rgba(13, 148, 136, 0.24);
+  --agent-xiaoyu-soft: rgba(3, 105, 161, 0.11);
+  --agent-owner: #b45309;
+  --agent-system: #475569;
+
+  --msg-owner-bg: rgba(255, 250, 236, 0.88);
+  --msg-owner-border: rgba(180, 83, 9, 0.24);
+  --msg-owner-bloom: rgba(245, 158, 11, 0.09);
+  --msg-xiaoqi-bg: rgba(246, 242, 255, 0.88);
+  --msg-xiaoqi-border: rgba(109, 40, 217, 0.22);
+  --msg-xiaoqi-bloom: rgba(139, 92, 246, 0.09);
+  --msg-xiaoyu-bg: rgba(238, 248, 255, 0.88);
+  --msg-xiaoyu-border: rgba(3, 105, 161, 0.22);
+  --msg-xiaoyu-bloom: rgba(14, 165, 233, 0.10);
+  --msg-system-bg: rgba(242, 246, 251, 0.90);
+  --msg-system-border: rgba(71, 85, 105, 0.22);
+  --msg-inset-top: rgba(255, 255, 255, 0.94);
+
+  --lg-btn-bg: rgba(255, 255, 255, 0.70);
+  --lg-btn-bg-hover: rgba(255, 255, 255, 0.95);
+  --lg-btn-border: rgba(15, 23, 42, 0.13);
+  --lg-input-bg: rgba(255, 255, 255, 0.82);
+  --lg-surface-card: rgba(255, 255, 255, 0.74);
+  --lg-surface-card-hover: rgba(255, 255, 255, 0.94);
+  --lg-surface-sub: rgba(241, 245, 251, 0.86);
+  --lg-group-bg: rgba(255, 255, 255, 0.58);
+  --lg-group-border: rgba(15, 23, 42, 0.10);
+  --lg-slider-track: rgba(15, 23, 42, 0.14);
+  --lg-slider-thumb: #ffffff;
+  --lg-primary-bg: linear-gradient(135deg, #4f46e5 0%, #7c3aed 52%, #0369a1 100%);
+  --lg-primary-fg: #ffffff;
+  --lg-backdrop: rgba(15, 23, 42, 0.34);
+  --coral-code-bg: #111827;
+  --coral-code-text: #eef2ff;
+
+  --status-ok-bg: rgba(5, 150, 105, 0.12);
+  --status-ok-bd: rgba(4, 120, 87, 0.34);
+  --status-ok-fg: #065f46;
+  --status-info-bg: rgba(3, 105, 161, 0.11);
+  --status-info-bd: rgba(3, 105, 161, 0.34);
+  --status-info-fg: #0c4a6e;
+  --status-warn-bg: rgba(217, 119, 6, 0.13);
+  --status-warn-bd: rgba(180, 83, 9, 0.36);
+  --status-warn-fg: #78350f;
+  --status-err-bg: rgba(225, 29, 72, 0.11);
+  --status-err-bd: rgba(190, 18, 60, 0.38);
+  --status-err-fg: #9f1239;
+  --status-task-bg: rgba(109, 40, 217, 0.11);
+  --status-task-bd: rgba(109, 40, 217, 0.32);
+  --status-task-fg: #4c1d95;
+  --status-chat-bg: rgba(5, 150, 105, 0.11);
+  --status-chat-bd: rgba(4, 120, 87, 0.34);
+  --status-chat-fg: #065f46;
+  --status-draft-bg: rgba(100, 116, 139, 0.12);
+  --status-draft-bd: rgba(71, 85, 105, 0.24);
+  --status-draft-fg: #334155;
+
+  /* Backwards-compatible aliases */
+  --bg-deep: var(--coral-bg-0);
+  --bg-panel: var(--lg-solid-bg);
+  --bg-card: var(--lg-surface-card);
+  --bg-hover: var(--lg-surface-card-hover);
+  --border: var(--coral-border-subtle);
+  --text-main: var(--coral-text);
+  --text-muted: var(--coral-text-muted);
+  --xiaoqi: #6d28d9;
+  --xiaoqi-pink: #be185d;
+  --xiaoqi-gold: #b45309;
+  --xiaoyu: #0369a1;
+  --xiaoyu-deep: #075985;
+  --owner: #b45309;
+  --danger: #be123c;
+  --success: #047857;
+  --warn: #b45309;
+}
+
+[data-theme="light"][data-glass-level="clear"] {
+  --lg-stroke: rgba(255, 255, 255, 0.92);
+  --lg-sheen-opacity: 1;
+}
+
+[data-theme="light"][data-glass-level="tinted"] {
+  --lg-stroke: rgba(15, 23, 42, 0.11);
+  --lg-sheen-opacity: 0.48;
+}

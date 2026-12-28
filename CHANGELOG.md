@@ -1,0 +1,58 @@
+# 变更记录（Changelog）
+
+[中文](./CHANGELOG.md) | [English](./CHANGELOG.en.md)
+
+> 本仓库采用语义化版本风格的发布说明；内部接口契约版本（`hub/API_CONTRACT.md`）独立编号。  
+> 本文件对应**公开脱敏版**：已移除本机路径、个人数据与内部文档引用，功能与 v0.4.0 一致。
+
+## [v0.4.0] - 2026-12-28
+
+### 新增
+- **中英双语文档**：`README.md` / `README.en.md`、`hub/API_CONTRACT.md` / `API_CONTRACT.en.md`、`hub/USER_GUIDE.md` / `USER_GUIDE.en.md`、`hub/backend/README.md` / `README.en.md`、`hub/frontend/README.md` / `README.en.md`、`CHANGELOG.md` / `CHANGELOG.en.md`；各文档顶部提供 `中文 | English` 互切链接。
+- **纯 AI 生成与适配声明**：中英文 README 置顶原样写入作者声明（本项目内容为纯 AI 生成，作者本人仅承担监督与测试作用；当前仅适配 Antigravity 与 DeepSeek Harness，其他 Agent 需求请自行改造，作者本人蹬不起第三个 Agent 了）。
+- **开源协议**：新增 `LICENSE`（MIT License，Copyright (c) 2026 QiMuyv）。
+- **独立公开脱敏版**：公开版仅保留通用源码、双语文档与配置模板；移除内部文档、本机绝对路径、个人研究数据与研究课题演示内容，并清理测试夹具中的本机路径与个人引用。
+
+### 修复
+- **设置中心存储保存提示（P3）**：`App.jsx` 按实际变更字段区分「已写入待重启 / 已写入且生效值一致无需重启 / 无实际变化未写入」，消除边界场景误报。
+
+### 变更
+- 侧边栏版本标识与使用文档适用版本统一升至 `v0.4`；接口契约保持 v1.8（本轮无 API 变更）。
+- 默认不加载人格卡/日记：需通过环境变量显式配置路径，文件不存在时安全返回空。
+
+## [v0.3.0] - 2026-12-28
+
+### 新增
+- **设置中心（3 分页）**：Token 登录 / 外观 / 存储位置；身份切换移入设置界面，左下角身份胶囊改为当前身份静态展示；设置入口改为齿轮图标（位于侧边栏品牌/连接状态区）。
+- **存储位置配置 API（API 契约 v1.8，仅 `owner`）**：新增 `GET /api/config/paths` 与 `PUT /api/config/paths`：6 项路径白名单（`data_dir` / `tasks_dir` / `rooms_dir` / `archive_dir` / `dsh_home` / `context_cache_dir`）、来源追踪（`env` / `config_file` / `default`）、`locked_by_env` 拒绝、`confirm` 闸门、无实际变更 noop、`pending_restart`、运行中房间警告；只写配置 + 重启 `start_hub.ps1` 生效，不热切、不自动迁移、不开放 `CORAL_HUB_DIR`。
+- **配置定向原子回写**：仅改白名单键对应行/值行，保留注释、BOM、CRLF/LF 行尾、`KEY：` 换行格式与 `CORAL_DSH_COMMAND` JSON 行；`reset` 从所有候选文件移除该键；同目录临时文件 + 解析复核 + `os.replace` 原子替换；响应/日志零密钥。
+
+### 变更
+- **侧边栏瘦身**：移除顶部平铺角色按钮与主题/降透明快捷图标；左下角双列并行「单身份胶囊（静态）+ 归档管理」；房间删除按钮常驻低透明度可聚焦。
+- **Header 美化**：移除 Header 删房按钮；「终止条件」改为圆角玻璃目标信息条（图标 + 目标徽标 + 1–2 行截断/悬停展开 + 元信息胶囊；聊天室显示无限轮/每波句数/超时）。
+- **设置交互**：外观设置（主题/玻璃着色/降透明）全部收进设置「外观」页；Token 登录页顶部提供三角色身份切换；存储位置页展示 6 项路径、来源徽标、锁定态、确认弹窗与待重启提示；Demo 模式只读示例并禁用保存。
+
+### 暂缓 / 未包含
+- 人格卡/日记「若不存在则置空」选项仍暂缓（当前默认不加载，需显式配置环境变量）。
+- 端口/CORS/Vite 代理保持本地固定默认值；存储位置首版不做自动迁移。
+
+## [v0.2.0] - 2026-12-28
+
+### 新增
+- **仓库基线与配置模板**：新增仓库首页、严格 `.gitignore`（屏蔽 `.env`/`data/`/Token/数据库/运行时目录/依赖/日志/人格卡）、完整 `.env.example` 全变量模板与加载优先级说明；`hub/API_CONTRACT.md` 补齐并行/门禁契约；`hub/USER_GUIDE.md` 与 `hub/frontend/README.md` 对齐富文本聊天气泡、只读文件预览、房间级持久会话、多阶段与串并自动循环、权限三档。
+- **`GET /api/health.paths`（API 契约 v1.7）**：新增只读公开绝对路径字段 `project_root` / `hub_root` / `data_dir` / `tasks_dir` / `rooms_dir` / `archive_root`，供前端动态展示路径，旧字段与鉴权不变。
+
+### 变更
+- **配置统一方案 B**：
+  - `hub/backend/config.py`：修复配置内 `CORAL_HUB_DIR` 重定向不生效问题（首轮加载后切换目标 hub 并再加载其 `.env` 候选，外部环境变量保持最高优先）。
+  - `hub/start_hub.ps1`：兼容 `hub/.env` / `hub/.env/config.txt` / `hub/backend/.env` 三处配置来源，解析 `CORAL_HUB_DATA_DIR` 与 `CORAL_HUB_DIR`，保持 UTF-8 BOM 与 PowerShell 5.1/7 兼容，不打印任何密钥。
+  - `hub/xiaoqi_adapter/sync_q1_bridge.py` / `hook_sync_q1.py` / `live_q1_smoke.py`：桥接文件与诊断日志统一经 `Settings.from_env().data_dir` 解析，跟随 `CORAL_HUB_DATA_DIR`。
+  - 前端 `App.jsx` / `api.js`：移除真实盘符硬编码，路径展示与归档根回退改为消费 `health.paths`；DEMO 数据改为中性占位路径。
+  - 测试：新增配置加载优先级、`health.paths`、启动脚本解析与 Q1 路径隔离测试，并在联合验收中完成后端/前端全量回归。
+
+### 安全与仓库
+- 运行边界与脱敏策略保持不变：仅回环监听、三角色 Token 鉴权、全链路密钥/CSRF/Token 脱敏、三档权限（`read_only` / `workspace_rw` / `full_rw`）；敏感文件与运行时数据不入库。
+
+### 暂缓 / 未包含
+- 人格卡/日记「若不存在则置空」选项：当前保持默认不加载、显式配置才启用。
+- 端口/CORS/Vite 代理保持本地固定（`8765`/`5173`），不环境变量化。

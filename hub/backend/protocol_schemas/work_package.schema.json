@@ -1,0 +1,92 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://coral.local/schemas/work_package.schema.json",
+  "title": "Coral Work Package v0.2",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "id",
+    "owner",
+    "title",
+    "inputs",
+    "outputs",
+    "acceptance",
+    "acceptance_commands",
+    "depends_on",
+    "status",
+    "evidence_refs",
+    "updated_at"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "0.2"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^WP-[0-9]+$"
+    },
+    "owner": {
+      "enum": ["xiaoyu", "xiaoqi"]
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1
+    },
+    "inputs": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "outputs": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "acceptance": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "acceptance_commands": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "depends_on": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^WP-[0-9]+$"
+      }
+    },
+    "status": {
+      "enum": ["TODO", "DOING", "DONE", "BLOCKED"]
+    },
+    "evidence_refs": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "handoff_to": {
+      "type": ["string", "null"],
+      "enum": ["xiaoyu", "xiaoqi", null]
+    },
+    "updated_at": {
+      "type": "string",
+      "format": "date-time"
+    }
+  }
+}

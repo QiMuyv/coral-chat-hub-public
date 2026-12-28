@@ -1,0 +1,249 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://coral.local/schemas/handoff.schema.json",
+  "title": "Coral Handoff v0.2",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "hid",
+    "revision",
+    "type",
+    "from",
+    "to",
+    "scope",
+    "done",
+    "remaining",
+    "request",
+    "refs",
+    "ref_hashes",
+    "acceptance",
+    "due_turn",
+    "status"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "0.2"
+    },
+    "hid": {
+      "type": "string",
+      "pattern": "^H-(xiaoyu|xiaoqi)-[0-9]{3}$"
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "type": {
+      "enum": ["directed", "barrier", "closing"]
+    },
+    "from": {
+      "enum": ["xiaoyu", "xiaoqi"]
+    },
+    "to": {
+      "type": ["string", "null"],
+      "enum": ["xiaoyu", "xiaoqi", null]
+    },
+    "wp_id": {
+      "type": ["string", "null"],
+      "pattern": "^WP-[0-9]+$"
+    },
+    "scope": {
+      "type": "string",
+      "minLength": 1
+    },
+    "done": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "remaining": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "request": {
+      "enum": ["accept", "review", "finish"]
+    },
+    "refs": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "ref_hashes": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^sha256:[0-9a-f]{64}$"
+      }
+    },
+    "acceptance": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "due_turn": {
+      "type": ["integer", "null"],
+      "minimum": 1
+    },
+    "barrier": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["barrier_id", "required_wps", "integrator"],
+      "properties": {
+        "barrier_id": {
+          "type": "string",
+          "pattern": "^B-[0-9]{3}$"
+        },
+        "required_wps": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["xiaoyu", "xiaoqi"],
+          "properties": {
+            "xiaoyu": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^WP-[0-9]+$"
+              }
+            },
+            "xiaoqi": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^WP-[0-9]+$"
+              }
+            }
+          }
+        },
+        "integrator": {
+          "enum": ["xiaoyu", "xiaoqi"]
+        }
+      }
+    },
+    "status": {
+      "enum": [
+        "OPEN",
+        "ACCEPTED",
+        "APPROVED_DONE",
+        "REJECTED",
+        "WITHDRAWN",
+        "STALE",
+        "NEEDS_OWNER"
+      ]
+    },
+    "reject_counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "defect": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4
+        },
+        "dispute": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2
+        }
+      }
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "updated_at": {
+      "type": "string",
+      "format": "date-time"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "required": ["type"],
+        "properties": {
+          "type": {
+            "const": "directed"
+          }
+        }
+      },
+      "then": {
+        "required": ["to", "wp_id"],
+        "properties": {
+          "to": {
+            "enum": ["xiaoyu", "xiaoqi"]
+          },
+          "wp_id": {
+            "type": "string",
+            "pattern": "^WP-[0-9]+$"
+          },
+          "request": {
+            "enum": ["accept", "review"]
+          },
+          "barrier": {
+            "type": "null"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": ["type"],
+        "properties": {
+          "type": {
+            "const": "barrier"
+          }
+        }
+      },
+      "then": {
+        "required": ["barrier"],
+        "properties": {
+          "wp_id": {
+            "type": "null"
+          },
+          "request": {
+            "const": "accept"
+          },
+          "to": {
+            "type": ["string", "null"],
+            "enum": ["xiaoyu", "xiaoqi", null]
+          },
+          "barrier": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": ["type"],
+        "properties": {
+          "type": {
+            "const": "closing"
+          }
+        }
+      },
+      "then": {
+        "required": ["to"],
+        "properties": {
+          "to": {
+            "enum": ["xiaoyu", "xiaoqi"]
+          },
+          "request": {
+            "const": "finish"
+          },
+          "barrier": {
+            "type": "null"
+          }
+        }
+      }
+    }
+  ]
+}

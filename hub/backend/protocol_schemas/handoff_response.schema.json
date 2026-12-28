@@ -1,0 +1,194 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://coral.local/schemas/handoff_response.schema.json",
+  "title": "Coral Handoff Response v0.2",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "hid",
+    "revision",
+    "responder",
+    "decision",
+    "reason_code",
+    "reason_class",
+    "blocking_items",
+    "counter_proposal",
+    "next_check",
+    "refs",
+    "ref_hashes",
+    "created_at"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "0.2"
+    },
+    "hid": {
+      "type": "string",
+      "pattern": "^H-(xiaoyu|xiaoqi)-[0-9]{3}$"
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "responder": {
+      "enum": ["xiaoyu", "xiaoqi"]
+    },
+    "decision": {
+      "enum": ["ACCEPT", "REJECT"]
+    },
+    "reason_code": {
+      "enum": [
+        "NOT_READY",
+        "EVIDENCE_MISSING",
+        "FORMAT_INVALID",
+        "STALE_REF",
+        "SCOPE_DIFF",
+        "CONFLICT",
+        "BLOCKED",
+        null
+      ]
+    },
+    "reason_class": {
+      "enum": ["defect", "dispute", null]
+    },
+    "blocking_items": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "counter_proposal": {
+      "type": ["string", "null"]
+    },
+    "next_check": {
+      "type": ["string", "null"]
+    },
+    "refs": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "ref_hashes": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^sha256:[0-9a-f]{64}$"
+      }
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "required": ["decision"],
+        "properties": {
+          "decision": {
+            "const": "ACCEPT"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "reason_code": {
+            "type": "null"
+          },
+          "reason_class": {
+            "type": "null"
+          },
+          "blocking_items": {
+            "maxItems": 0
+          },
+          "counter_proposal": {
+            "type": "null"
+          },
+          "next_check": {
+            "type": "null"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": ["decision"],
+        "properties": {
+          "decision": {
+            "const": "REJECT"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "reason_code": {
+            "enum": [
+              "NOT_READY",
+              "EVIDENCE_MISSING",
+              "FORMAT_INVALID",
+              "STALE_REF",
+              "SCOPE_DIFF",
+              "CONFLICT",
+              "BLOCKED"
+            ]
+          },
+          "reason_class": {
+            "enum": ["defect", "dispute"]
+          },
+          "blocking_items": {
+            "minItems": 1
+          },
+          "counter_proposal": {
+            "type": "string",
+            "minLength": 1
+          },
+          "next_check": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "reason_code": {
+            "enum": [
+              "NOT_READY",
+              "EVIDENCE_MISSING",
+              "FORMAT_INVALID",
+              "STALE_REF"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "reason_class": {
+            "const": "defect"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "reason_code": {
+            "enum": ["SCOPE_DIFF", "CONFLICT", "BLOCKED"]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "reason_class": {
+            "const": "dispute"
+          }
+        }
+      }
+    }
+  ]
+}

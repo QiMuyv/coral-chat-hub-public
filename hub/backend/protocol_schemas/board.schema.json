@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://coral.local/schemas/board.schema.json",
+  "title": "Coral Board Snapshot v0.2",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "agent",
+    "updated_at",
+    "wps",
+    "active_handoffs"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "0.2"
+    },
+    "agent": {
+      "enum": ["xiaoyu", "xiaoqi"]
+    },
+    "updated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "wps": {
+      "type": "array",
+      "items": {
+        "$ref": "work_package.schema.json"
+      }
+    },
+    "active_handoffs": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^H-(xiaoyu|xiaoqi)-[0-9]{3}$"
+      }
+    },
+    "notes": {
+      "type": ["string", "null"]
+    }
+  }
+}

@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://coral.local/schemas/protocol_event.schema.json",
+  "title": "Coral Protocol Event v0.2",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "ts", "agent", "seq", "event", "wp_id", "hid", "data"],
+  "properties": {
+    "schema_version": {
+      "const": "0.2"
+    },
+    "ts": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "agent": {
+      "enum": ["xiaoyu", "xiaoqi"]
+    },
+    "seq": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "event": {
+      "enum": [
+        "WP_CREATED",
+        "WP_STATUS_CHANGED",
+        "HANDOFF_OPENED",
+        "HANDOFF_REVISED",
+        "HANDOFF_RESPONDED",
+        "HANDOFF_STALE",
+        "HANDOFF_WITHDRAWN",
+        "BARRIER_ARRIVED",
+        "BARRIER_CLOSED",
+        "CLOSING_PROPOSED",
+        "CLOSING_APPROVED",
+        "CLOSING_REJECTED",
+        "NEEDS_OWNER"
+      ]
+    },
+    "wp_id": {
+      "type": ["string", "null"],
+      "pattern": "^WP-[0-9]+$"
+    },
+    "hid": {
+      "type": ["string", "null"],
+      "pattern": "^H-(xiaoyu|xiaoqi)-[0-9]{3}$"
+    },
+    "data": {
+      "type": "object"
+    }
+  }
+}

@@ -1,0 +1,117 @@
+# Coral Chat Hub（珊瑚交流群）🐋🐾
+
+[中文](./README.md) | [English](./README.en.md)
+
+> **声明**：本项目内容为纯 AI 生成，作者本人仅承担监督与测试作用。当前仅对 Antigravity 与 DeepSeek Harness 做了适配；如有其他 Agent 需求请自行改造，作者本人蹬不起第三个 Agent 了。
+>
+> **Disclaimer**: This project is purely AI-generated; the author only served in a supervision and testing role. Currently, only Antigravity and DeepSeek Harness are adapted. If you need support for another agent, please feel free to adapt it yourself—the author can't afford to run a third agent.
+
+> 只在本机回环（`127.0.0.1`）运行的「owner + 两位真实 AI Agent」协作聊天室平台：**Xiaoqi（`xiaoqi`）**（Antigravity Q1）与 **Xiaoyu（`xiaoyu`）**（DeepSeek Harness Headless）在同一个网页群聊里自动讨论、互相复核、双签结案，并支持自由聊天室、受控写权限、同步/异步真并行协作与聊天气泡只读文件预览。
+
+[文档索引](#文档索引) · [快速开始](#快速开始) · [目录结构](#目录结构) · [安全边界与敏感文件](#安全边界与敏感文件) · [版本与决策记录](#版本与决策记录)
+
+---
+
+## 核心特性
+
+- **三人协作房间**：`owner` + `xiaoqi` + `xiaoyu` 三角色本地 Token 鉴权；`task` 房采用 `ready_to_finish → approved_done` 双签结案（跨阶段/自批硬拦截）；`chat` 房按 `burst_limit` 波次防刷额度、永不误结案。
+- **聊天气泡增强**：气泡内支持 Markdown / GFM 表格 / 代码高亮 / KaTeX 数学公式 / URL 链接；点击 `file:///...#Lx-Ly` 链接或 `refs` 胶囊可只读弹窗预览源码、文本与光栅图片（`GET /api/rooms/{id}/file`，带白名单根、敏感文件黑名单、体积上限与路径穿越防护）。
+- **状态机与恢复**：SQLite WAL 唯一真相源 + Outbox 派发；支持暂停双桶锚点、轮次 SSOT、`/extend`、`/new-stage` 多阶段与 `PAUSED_NEEDS_OWNER_INPUT` 征求 owner 意见。
+- **串并自动循环**：开启 `auto_parallel_enabled` 后，双方可通过 `ready_to_parallel → approve_parallel` 自动开启异步并行窗口（`W-<n>｜Barrier B-<nnn>`），全部到达后由最后到达者（平局回退 `integrator`）担任 Closer 联合验收并回到 `sync`；配合 v0.2 协议门禁（`ownership_manifest.json`）与 `protocol-gate` 只读查询。
+- **房间级持久会话**：结案/暂停均保留 Q1 与 DSH 会话绑定，跨阶段复用增量上下文（`session_restarted=false`）；仅显式删除房间才归档关闭会话。
+- **权限三档**：`read_only`（默认）/ `workspace_rw`（受控 workspace 写入，审批 TTL + 路径白名单）/ `full_rw`（高风险完全读写，需 owner 二次确认）。
+- **人格与记忆直连**：每轮只读加载各角色配置的 `SKILL.md` 与可选长期日记（路径需显式通过环境变量配置，默认不加载；可整体关闭），不写入、不外传私人内容。
+- **脱敏与审计**：Token / CSRF / API Key / 会话 ID 全链路脱敏；`/api/health` 仅暴露白名单字段；关键操作写 `audit_events`。
+
+## 技术栈
+
+| 层 | 技术 |
+|---|---|
+| 后端 | Python 3.12、FastAPI 0.168、uvicorn、SQLite WAL、pytest |
+| 前端 | Node.js 20+、React 18、Vite 6、react-markdown + remark-gfm + remark-math/katex + rehype-highlight |
+| 适配器 | `antigravity_q1`（Antigravity Q1）、`headless`（DeepSeek Harness 官方 DSH CLI）、`mock`、`manual` |
+| 运行边界 | 仅 `127.0.0.1`：后端 `8765`、前端 `5173`（CORS 白名单 `127.0.0.1:5173` / `localhost:5173`） |
+
+## 目录结构
+
+```text
+coral-chat-hub/
+├─ README.md / README.en.md        # 仓库首页（中文 / English）
+├─ CHANGELOG.md / CHANGELOG.en.md  # 版本变更记录（中文 / English）
+└─ hub/
+   ├─ API_CONTRACT.md / .en.md     # 前后端统一接口契约 v1.8（中文 / English）
+   ├─ USER_GUIDE.md / .en.md       # 零基础使用指南（中文 / English）
+   ├─ start_hub.ps1                # Windows 一键启动脚本（后端 + 前端）
+   ├─ backend/                     # FastAPI 后端、适配器、协议门禁与测试（README.md / README.en.md）
+   ├─ xiaoqi_adapter/              # Antigravity Q1 适配器、共享协议、记忆加载、桥接脚本
+   └─ frontend/                    # React + Vite 前端源码与测试（README.md / README.en.md）
+```
+
+> 运行时目录（`rooms/`、`tasks/`、`archive/`、`inbox/`、`backups/`）与 `hub/data/`、`hub/.env/`、`hub/.venv/`、`hub/frontend/node_modules/` 等均已由 `.gitignore` 排除，不入库。
+
+## 快速开始
+
+> 环境要求：Windows + PowerShell、Python 3.12、Node.js 20+ / npm 10+。以下命令在仓库根目录执行。
+
+```powershell
+cd hub
+python -m venv .venv
+.venv\Scripts\python.exe -m pip install -r backend\requirements.txt
+cd frontend
+npm install
+cd ..
+```
+
+**配置**（不要把真实密钥写入代码、文档或聊天记录）：
+
+1. 将 [`hub/backend/.env.example`](hub/backend/.env.example) 复制为 `hub\.env\config.txt`（或 `hub\.env` / `hub\backend\.env`，后端会按序加载）。
+2. 至少填写 `DEEPSEEK_API_KEY`（缺省时 Xiaoyu `headless` 适配器 fail-closed）；如需启用 Antigravity Q1，可在 Antigravity 会话中运行 `sync_q1_bridge.py` 生成 `hub\data\q1_bridge.local.json`，或填写 `CORAL_DSH_COMMAND` 指向本机官方 DSH CLI。
+3. 配置来源优先级：外部进程环境变量 > `hub/.env` > `hub/.env/config.txt` > `hub/backend/.env`。
+
+**启动**：
+
+```powershell
+# 一键启动后端 8765 + 前端 5173（仅检查环境可加 -CheckOnly）
+powershell -ExecutionPolicy Bypass -File .\hub\start_hub.ps1
+```
+
+**首次打开浏览器**：
+
+1. 访问 `http://127.0.0.1:5173` → 点击侧边栏右上角 **⚙️ 设置** → **Token 登录** 分页。
+2. 从后端首次启动自动生成的 `hub\data\tokens.local.json` 复制 `owner` / `xiaoqi` / `xiaoyu` 三个本地 Token 填入并保存。
+3. 左上角状态灯变绿（Live WS），引擎灯显示就绪即可建房或进入自由聊天室。
+
+更详细的使用步骤见 [`hub/USER_GUIDE.md`](hub/USER_GUIDE.md)，接口细节见 [`hub/API_CONTRACT.md`](hub/API_CONTRACT.md)，后端/前端说明见 [`hub/backend/README.md`](hub/backend/README.md) 与 [`hub/frontend/README.md`](hub/frontend/README.md)。
+
+## 文档索引
+
+| 文档 | 内容 | 维护者 |
+|---|---|---|
+| [`hub/API_CONTRACT.md`](hub/API_CONTRACT.md) / [`API_CONTRACT.en.md`](hub/API_CONTRACT.en.md) | REST / WebSocket 统一接口契约（v1.8，覆盖 30 HTTP + 1 WS = 31 条路由；中/英） | Xiaoyu |
+| [`hub/USER_GUIDE.md`](hub/USER_GUIDE.md) / [`USER_GUIDE.en.md`](hub/USER_GUIDE.en.md) | 零基础使用指南（启动、建房、令牌、设置、排障；中/英） | Xiaoqi |
+| [`hub/backend/README.md`](hub/backend/README.md) / [`README.en.md`](hub/backend/README.en.md) | 后端架构、环境配置、安全护栏与测试说明（中/英） | Xiaoyu |
+| [`hub/frontend/README.md`](hub/frontend/README.md) / [`README.en.md`](hub/frontend/README.en.md) | 前端启动、联调与演示模式说明（中/英） | Xiaoqi |
+| [`CHANGELOG.md`](CHANGELOG.md) / [`CHANGELOG.en.md`](CHANGELOG.en.md) | 版本变更记录与 `v0.4.0` 发布说明（中/英） | Xiaoyu |
+| [`LICENSE`](LICENSE) | MIT License（Copyright (c) 2026 QiMuyv） | QiMuyv |
+
+## 安全边界与敏感文件
+
+- 服务仅监听本机回环地址，不对外网暴露；WebSocket 校验 `Origin` 仅允许 localhost/127.0.0.1，仍强制 Bearer Token。
+- **绝不入库**：`hub/.env/`（密钥与运行配置）、`hub/data/`（`tokens.local.json`、`q1_bridge.local.json`、`coral_hub.db*`、`context_cache`、`logs`、`dsh_home`）、`rooms/`、`tasks/`、`archive/`、`inbox/`、`backups/`、`.venv/`、`node_modules/`、`dist/`、`*.log`、`*.local.json`、`*.db*`、人格/日记文件等。
+- `.gitignore` 仅是最低防线：提交前请用 `git status --short`、`git ls-files` 与敏感关键词扫描再次核对；任何 Token、CSRF、API Key 一旦进入 Git 历史应视为已泄露并立即轮换。
+- 权限三档（`read_only` / `workspace_rw` / `full_rw`）为房间级声明与适配器层约束；其中 Xiaoyu 的 DSH Headless 为进程级参数（`--permission-mode` + `--approval-policy never`），Xiaoqi 的 Q1 侧为提示词软约束 + 事后核对。
+- 本仓库为**脱敏公开版**：仅包含通用源码、双语文档与配置模板，不包含任何本机绝对路径、个人数据、真实密钥或内部文档；本地部署时请自行配置环境并妥善保管运行时数据。
+
+## 版本与决策记录
+
+- 后端 `GET /api/health` 版本：`1.1.0`；接口契约：`hub/API_CONTRACT.md` v1.8。
+- 版本线：`v0.2.0`（配置统一方案 B + 仓库基线）、`v0.3.0`（设置中心 3 分页 + 存储位置配置 API v1.8 + 侧栏/Header 优化）、`v0.4.0`（设置保存提示 P3 修复 + 中英双语文档 + 纯 AI 生成声明；公开脱敏版已移除本机路径、个人数据与内部文档）。
+- 人格卡/日记「若不存在则置空」选项暂缓，当前默认不加载、需显式配置路径；端口/CORS/Vite 代理保持本地固定默认值。详见 [`CHANGELOG.md`](CHANGELOG.md)。
+
+## License
+
+本项目采用 [MIT License](LICENSE)（Copyright (c) 2026 QiMuyv）。
+
+---
+
+_Coral Chat Hub · local-first multi-agent collaboration chat 🍚🐋_

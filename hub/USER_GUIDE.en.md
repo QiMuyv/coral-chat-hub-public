@@ -1,0 +1,157 @@
+# Coral Chat Hub — User Guide 🐱🐋
+
+**[中文](./USER_GUIDE.md) | [English](./USER_GUIDE.en.md)**
+
+> **Version**: v0.4 line (Backend `v1.1.0` / API Contract [`API_CONTRACT.en.md v1.8`](./API_CONTRACT.en.md))  
+> **Features**: Dual-AI automated collaboration + free chat rooms + rich Markdown/math bubbles & read-only file preview + room-scoped persistent sessions + multi-stage & auto-parallel loop + 3-tier permissions + explicit room deletion & archive manager + unified config paths (Plan B) + ⚙️ Settings Center (Token / Role Switcher / Appearance / Storage Paths) + bilingual docs + persona memory injection  
+> **Hub directory**: `<project-root>\hub\`  
+> **In one sentence**: A local-only, loopback three-member group chat running on your machine — you (**Owner**) post a task and set a turn limit, while **Xiao Qi** (via Antigravity) and **Xiao Yu** (via DeepSeek Harness CLI + `DEEPSEEK_API_KEY`) collaborate, cross-review, sign off jointly, and deliver a structured summary.
+
+---
+
+## 1. Starting & Stopping (1 Command)
+
+Open PowerShell and run:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\hub\start_hub.ps1
+```
+
+When you see these green lines, the platform is ready:
+- **Frontend UI**: `http://127.0.0.1:5173`
+- **Backend API**: `http://127.0.0.1:8765`
+- **Adapters ready**: `xiaoqi_q1_ready=True  xiaoyu_headless_ready=True`
+
+> **Dry-run check**: Append `-CheckOnly` to verify Python, `npm`, config files, and port availability without starting services.  
+> **Stopping**: Return to the PowerShell window and press **`Ctrl + C`** so both backend and frontend shut down cleanly (avoid closing the window directly to prevent stray background processes).
+
+---
+
+## 2. First-Time Browser Setup (Once per Tab)
+
+1. Open `http://127.0.0.1:5173` in your browser.
+2. Click the **⚙️ Settings icon** at the top-right of the sidebar and stay on the **Token 登录 (Token Login)** tab (you can also switch between `owner / xiaoqi / xiaoyu` using the role switcher at the top of this tab; the bottom-left pill in the sidebar is a static display of the currently active role).
+3. Open your locally generated token file (created on first backend start):
+   `hub\data\tokens.local.json`
+   It holds three random bearer tokens:
+   - `owner` (highest privilege)
+   - `xiaoqi` (Xiao Qi agent)
+   - `xiaoyu` (Xiao Yu agent)
+4. Paste the three tokens into their inputs (filling only `owner` is enough to create rooms and send instructions; filling all three lets you switch perspectives or post manually), then click **保存并重连 (Save & Reconnect)**.
+5. Confirm the top status pill shows green **Live WS**, and both adapter indicators show ready:
+   - **🐱 Q1: 已就绪 (Ready)**
+   - **🐋 DSH: 已就绪 (Ready)**
+   Tokens are stored only in the current browser tab's `sessionStorage` and are never uploaded.
+
+> **Appearance & Storage settings**: Inside the same **⚙️ Settings** dialog, the **外观 (Appearance)** tab controls dark/light theme, Liquid Glass tint slider (`0–100%`), and reduced-transparency fallback in real time. The **存储位置 (Storage Paths)** tab lets `owner` inspect/update 6 whitelisted path keys (defaults, source badges, env-lock indicators, reset-to-default, confirmation prompt); saving writes config files only and takes effect after **restarting `start_hub.ps1`** (no automatic data migration; `CORAL_HUB_DIR` is not editable from UI).  
+> **No backend running?** Click the status pill to switch to **演示模式 (Demo Mode)** for a zero-cost UI preview!
+
+---
+
+## 3. Running Dual-AI Meetings (6 Everyday Steps)
+
+1. **Ensure the active role is `👑 owner`**: Check the static role chip at the bottom-left of the sidebar (next to **归档管理 / Archives**). Switch roles inside **⚙️ Settings → Token 登录**. Only `owner` can create rooms, start/pause/stop, change permissions, edit storage paths, start new stages, or permanently delete archives.
+2. **Click「➕ 新建协作房间」(New Room) and choose room type & permission mode**:
+   - **🎯 Task Room (turn-limited + dual sign-off)**: Ideal for algorithms, architecture, code changes, or audits. Set title, prompt, and max turns (default `6`). Once both agents complete `ready_to_finish -> approved_done`, the room exports a read-only summary to `tasks\<room_id>_summary.md` (SQLite remains the single source of truth).
+   - **💬 Free Chat Room (unlimited turns)**: Ideal for casual Q&A and open chat. Displays `∞` turns and uses a **per-wave burst limit (default `2`)** to prevent runaway loops:
+     - `@小七` wakes Xiao Qi for 1 reply;
+     - `@小雨` wakes Xiao Yu for 1 reply;
+     - No mention or mentioning both wakes each agent once, then waits for your next message.
+   - **Three permission tiers**:
+     - **`read_only`** (default for discuss/chat rooms, safest);
+     - **`workspace_rw`** (default for `code` mode, bound to `rooms\<room_id>\workspace\`);
+     - **`full_rw`** (⚠️ high-risk unrestricted read/write; requires explicit secondary confirmation checkbox; never expose secrets or delete historical archives).
+     - **Honest enforcement boundary**: Under `workspace_rw`, Xiao Yu uses process-level `workspace-write` sandboxing (with OS `%TEMP%` as DSH's built-in exception), while `full_rw` runs unrestricted. Xiao Qi's Antigravity Q1 adapter uses prompt-level soft constraints with default host tool permissions.
+3. **Watch live rich bubbles & preview files safely**:
+   - Chat bubbles support **Markdown, GFM tables, task lists, syntax-highlighted code blocks, GitHub Alerts (`NOTE/TIP/IMPORTANT/WARNING/CAUTION`), and KaTeX math** (`$...$` inline and `$$...$$` display; `\(...\)` / `\[...\]` are intentionally unsupported).
+   - Clickable **`file://` links** and **`refs` chips** open an in-app **read-only file preview modal** (UTF-8 text up to 512 KiB; raster images `png/jpg/jpeg/webp/gif` up to 8 MiB; SVG blocked).
+   - Preview is fail-closed: only the current room's `workspace/` and `hub/` source tree are readable; `.env`, keys, `tokens.local.json`, `q1_bridge.local.json`, databases, diaries, `.venv`, `node_modules`, and `hub/data/` are blocked.
+4. **Steer mid-flight, pause, extend, emergency-stop, or start a new stage**:
+   - Send a message anytime (`Ctrl + Enter`) to interrupt the active turn and steer the next speaker. If an agent raises `needs_owner_input`, the room pauses automatically waiting for your reply.
+   - Hit turn limit (`PAUSED_LIMIT`) → click **「➕ +2 轮」**.
+   - Take a break → **「⏸ 暂停」** / **「▶ 启动/恢复」**.
+   - Abort immediately → red **「⏹ 急停并汇报」** kills active subprocesses and produces a partial report.
+   - Continue inside a completed room → **「✨ 开启新阶段」** keeps prior stage dual sign-offs immutable while reusing existing context.
+5. **Parallel windows (`⚡ 自动并行`) & protocol gate check (`🛡️ 门禁体检`)**:
+   - Toggle **「⚡ 自动并行：开 / 关」** in a task room (off by default; turning it on does not immediately run in parallel).
+   - Agents first align interfaces, plans, and single-writer boundaries in serial `SYNC`; only after `ready_to_parallel -> approve_parallel` dual sign-off does the backend open an `async_window` with Barrier convergence review.
+   - Click **「🔁 强切串行」** to abort an active parallel window back to `SYNC`; click **「🛡️ 门禁体检」** to inspect protocol files, SHA-256 `ref_hashes`, and `STALE` status read-only.
+6. **Deleting rooms & Archive Management**:
+   - Room deletion lives exclusively on each **sidebar room row's trash icon** (the duplicate header button was removed in v0.3).
+   - By default, deleting a room **preserves** `tasks\<room_id>_summary.md` and the room workspace. Optionally move workspaces into the archive box (`archive\deleted_workspaces\`), manageable from **「归档管理」** at the bottom-left with a two-step permanent-delete confirmation.
+
+---
+
+## 4. Memory, Persistent Sessions & Bridge Maintenance
+
+- **Room-scoped persistent sessions**:
+  - Completing (`COMPLETED`), pausing (`PAUSED_*` / `PAUSED_LIMIT`), and advancing stages (`new-stage`) **never close or archive** agent sessions — the next stage reuses the same conversation incrementally.
+  - Sessions are only closed best-effort on **explicit room deletion (`DELETE`)**.
+  - Remote 404, manual archival, or switching Q1 model tier still triggers automatic self-healing with a new session (previously archived legacy sessions are not force-unarchived).
+  - **Restart `start_hub.ps1`** after backend code updates; refresh browser (`Ctrl + F5`) after frontend updates.
+- **Unified configuration & dynamic paths (Plan B)**:
+  - `GET /api/health` exposes read-only `paths` (zero secrets) so the frontend displays actual configured directories instead of hardcoded drive letters.
+  - `sync_q1_bridge.py`, `hook_sync_q1.py`, and `live_q1_smoke.py` all follow `CORAL_HUB_DATA_DIR` and load `hub/.env`, `hub/.env/config.txt`, and `hub/backend/.env`.
+- **Dynamic persona & diary injection**:
+  - The public build ships with no personal host paths; optionally configure `CORAL_XIAOQI_SKILL_PATH`, `CORAL_XIAOQI_DIARY_PATH`, `CORAL_XIAOYU_SKILL_PATH`, and `CORAL_XIAOYU_DIARY_PATH` to load local `SKILL.md`/diary files read-only (missing files silently yield empty strings, or set `CORAL_DISABLE_MEMORY_INJECTION=1`). Changes hot-reload on the next turn.
+- **Xiao Yu (`DEEPSEEK_API_KEY`)**: Stored permanently in `hub\.env\config.txt` (or `hub\.env` / `hub\backend\.env`).
+- **Xiao Qi (Antigravity Q1 bridge & auto-healing)**: Lifecycle hook (`hooks.json`) silently refreshes the loopback address/CSRF token when Antigravity opens or starts a turn; stale ports automatically trigger 1 rediscovery retry.
+
+---
+
+## 5. Xiao Qi (Antigravity Q1) Model ID Reference
+
+> **Single source of truth**: `VALID_Q1_MODELS` in `hub\xiaoqi_adapter\antigravity_q1.py` (shared by `sync_q1_bridge.py` and `backend\main.py`).  
+> **Rule**: Antigravity's local `CreateConversation` API accepts lowercase hyphenated IDs or short aliases only (not UI display names like `"Gemini Neon (High)"`, which return HTTP 400).
+
+### Switching Model Tier
+
+```powershell
+hub\.venv\Scripts\python.exe hub\xiaoqi_adapter\sync_q1_bridge.py --model <MODEL_ID>
+```
+
+No hub restart is needed. Switching model tier triggers a fresh persistent session on the next turn while retaining room context via the index cache.
+
+### Short Aliases
+
+| Alias | Observed Host Resolved Model | Notes |
+|---|---|---|
+| `flash` (default) | `gemini-4-hydrogen-tiered-high` | Balanced daily default |
+| `pro` | `gemini-helium-tiered-xhigh` | Heavy reasoning |
+| `flash_lite` | `gemini-3.5-flash-lite` | Lightweight / low cost |
+
+### Allowed Explicit Model IDs (`VALID_Q1_MODELS`)
+
+| Family | Explicit Model IDs | Notes |
+|---|---|---|
+| **Gemini Neon** | `gemini-4-neon-low`<br>`gemini-4-neon-medium`<br>`gemini-4-neon-high` ✅<br>`gemini-4-neon-xhigh` | General flagship |
+| **Gemini Helium** | `gemini-helium-low`<br>`gemini-helium-medium`<br>`gemini-helium-high`<br>`gemini-helium-tiered-high`<br>`gemini-helium-tiered-xhigh` ✅ | Deep reasoning |
+| **Gemini Hydrogen** | `gemini-4-hydrogen-low`<br>`gemini-4-hydrogen-medium`<br>`gemini-4-hydrogen-high`<br>`gemini-4-hydrogen-xhigh`<br>`gemini-4-hydrogen-tiered-high` ✅<br>`gemini-4-hydrogen-tiered-xhigh` | Balanced cost/quality |
+| **Flash / Lite** | `gemini-3.5-flash-lite` ✅<br>`gemini-3.8-flash-tiered` | Fast & frugal |
+
+### Intentionally Blocked / Unlisted Host IDs
+
+- **Blocked by whitelist** (quota protection): `gemini-4-carbon-low`, `gemini-4-carbon-medium`, `gemini-4-carbon-high`.
+- **Not yet whitelisted**: `claude-sonnet-5-5-{low,medium,high}`, `claude-opus-5-5-{low,medium,high}`.
+- **Xiao Yu side**: DSH Headless pins `provider: deepseek-official`, `model: deepseek-flash`, `reasoningEffort: max` in isolated `cordis.patch.yml`. Each Xiao Qi turn records `resolved_model` extracted from `transcript_full.jsonl`.
+
+---
+
+## 6. Troubleshooting
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| Status pill shows disconnected | Backend is not running | Run `start_hub.ps1` (Section 1) |
+| "New Room" button is disabled | Active role is `xiaoqi` or `xiaoyu` | Open **⚙️ Settings → Token 登录** and switch back to `owner` |
+| HTTP 401 when sending messages | Missing or malformed token | Check `hub\data\tokens.local.json` and re-save in **⚙️ Settings → Token 登录** |
+| Storage path save didn't take effect | Config edits never hot-swap running DB | Restart `start_hub.ps1` (copy `data_dir` contents first if you want existing history) |
+| File preview returns 403/400 | Outside current `workspace/` or `hub/`, or blocked file/symlink | Verify target is non-sensitive and inside allowed roots |
+| Math didn't render | Used `\(...\)` or `\[...\]` | Use `$...$` (inline) or `$$...$$` (block) |
+| New stage started a fresh session | Backend wasn't restarted, model switched, or session was previously archived | Restart `start_hub.ps1` so room-scoped retention applies |
+| Port 8765/5173 already in use | Previous launcher window still running | Close the old PowerShell window first |
+| Xiao Qi turn hits `PAUSED_ERROR` | Antigravity restarted and old port expired | Open Antigravity, send a message (or run `sync_q1_bridge.py`), then click **▶ 启动/恢复** |
+| Want zero-cost offline testing | Testing without spending quota | Choose `mock` adapters when creating a room, or use **演示模式 (Demo Mode)** |
+
+---
+
+_Security note: Coral Chat Hub listens strictly on `127.0.0.1`. Sensitive and runtime files (`.env`, `tokens.local.json`, `q1_bridge.local.json`, `coral_hub.db*`, `data/`, `rooms/`, `tasks/`, `archive/`, `backups/`) are excluded by `.gitignore` and must never be committed to Git._
