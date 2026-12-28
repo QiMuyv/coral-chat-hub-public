@@ -6,12 +6,16 @@ Contract: ``GET /api/rooms/{room_id}/file?path=...&mode=text|raw``
 
 Security model (fail-closed):
   * Only ``Authorization: Bearer`` auth is handled by the route (never query token).
-  * Allowed read roots are exactly:
+  * Allowed read roots are:
       1. ``settings.rooms_dir / room_id / "workspace"`` (current room only)
       2. ``settings.hub_dir`` (hub source tree)
+      3. ``project_root = hub_dir.parent`` (project tree, ``root_kind="project"``)
+      4. any other readable local path on any drive (``root_kind="local"``)
+  * Preview is always read-only and root-unrestricted in every permission mode;
+    it remains subject to all path-safety and sensitive-file blacklists below.
   * Reject null bytes, control characters, UNC / device paths, ADS streams,
     ``..`` traversal, symlinks / Windows junctions on any path component,
-    and everything outside the two allow roots.
+    and everything outside the permitted roots/allowlist.
   * Block sensitive directories/files (secrets, databases, diaries, caches,
     node_modules, venvs, git metadata, hub ``data/`` subtree, etc.).
   * Text mode: UTF-8 only, no NUL bytes, max 512 KiB.
@@ -80,6 +84,10 @@ _BLOCKED_FILE_GLOBS = (
 # rooms/archives/tasks). Only checked for files classified as hub-source reads,
 # so a room workspace may still contain its own ``data/*.csv`` files.
 _HUB_BLOCKED_TOP_SEGMENTS = frozenset({"data", "rooms", "archive", "tasks"})
+
+# Project-root runtime/private directories that remain blocked even for the
+# project-root documentation allowlist (and for full_rw local previews).
+_PROJECT_BLOCKED_TOP_SEGMENTS = frozenset({"inbox", "backups"})
 
 _WINDOWS_DRIVE_RE = re.compile(r"^[A-Za-z]:[\\/]")
 _SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
@@ -282,6 +290,15 @@ def _check_blacklist(
         if rel_parts and rel_parts[0].lower() in _HUB_BLOCKED_TOP_SEGMENTS:
             raise HubError(403, "path targets a blocked hub subtree")
 
+    project_root = hub_root.parent
+    if _is_same_or_under(resolved, project_root):
+        try:
+            project_parts = resolved.relative_to(project_root).parts
+        except ValueError:
+            project_parts = ()
+        if project_parts and project_parts[0].lower() in _PROJECT_BLOCKED_TOP_SEGMENTS:
+            raise HubError(403, "path targets a blocked project subtree")
+
     # Always block the configured data / DSH home trees and the token/DB files,
     # even if they are configured outside hub_dir.
     sensitive_roots: list[Path] = [hub_root / "data"]
@@ -303,6 +320,7 @@ def _resolve_preview_path(settings, room_id: str, raw: str) -> tuple[Path, str]:
     requested = _parse_requested_path(raw)
     workspace_root = _safe_resolve(settings.rooms_dir / room_id / "workspace")
     hub_root = _safe_resolve(settings.hub_dir)
+    project_root = _safe_resolve(hub_root.parent)
 
     if _WINDOWS_DRIVE_RE.match(requested) and Path(requested).is_absolute():
         candidate = Path(requested)
@@ -325,13 +343,14 @@ def _resolve_preview_path(settings, room_id: str, raw: str) -> tuple[Path, str]:
         root_kind = "workspace"
     elif _is_same_or_under(resolved, hub_root):
         root_kind = "hub"
+    elif _is_same_or_under(resolved, project_root):
+        root_kind = "project"
     else:
-        raise HubError(403, "path is outside the allowed read roots")
+        root_kind = "local"
 
-    if root_kind == "hub":
-        rooms_root = _safe_resolve(Path(settings.rooms_dir))
-        if _is_same_or_under(resolved, rooms_root) and not _is_same_or_under(resolved, workspace_root):
-            raise HubError(403, "path targets another room workspace")
+    rooms_root = _safe_resolve(Path(settings.rooms_dir))
+    if _is_same_or_under(resolved, rooms_root) and not _is_same_or_under(resolved, workspace_root):
+        raise HubError(403, "path targets another room workspace")
 
     _check_blacklist(resolved, root_kind, settings, hub_root)
     return resolved, root_kind

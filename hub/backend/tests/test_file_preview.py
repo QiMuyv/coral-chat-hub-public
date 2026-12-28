@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import os
 import subprocess
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -213,11 +214,11 @@ def test_path_safety_traversal_unc_ads_and_outside(hub_factory):
         ws = _workspace(settings, room_id)
         _write(ws, "ok.txt", "ok\n")
         (ws / "subdir").mkdir(parents=True, exist_ok=True)
-        outside = _write(settings.hub_dir.parent, "outside-secret.txt", "outside\n")
-
-        # Outside allow roots
-        resp = _get(client, headers, room_id, str(outside.resolve()))
-        assert resp.status_code == 403, resp.text
+        project_note = _write(settings.hub_dir.parent, "root-note.txt", "project root\n")
+        # Root-unrestricted read-only preview (all permission modes).
+        resp = _get(client, headers, room_id, str(project_note.resolve()))
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["root_kind"] == "project"
         # Traversal relative and inside absolute path
         resp = _get(client, headers, room_id, "../outside-secret.txt")
         assert resp.status_code == 403, resp.text
@@ -258,6 +259,89 @@ def test_path_safety_traversal_unc_ads_and_outside(hub_factory):
 
         resp = _get(client, headers, room_id, "ok.txt", mode="xml")
         assert resp.status_code == 400, resp.text
+
+
+def test_project_root_files_preview_and_blocklists(hub_factory):
+    with hub_factory("preview_project_docs") as (client, _tokens, headers, settings):
+        room_id = create_room(client, headers)["room"]["id"]
+        project_root = settings.hub_dir.parent
+
+        allowed = [
+            _write(project_root, "README.md", "# Root readme\n"),
+            _write(project_root, "CHANGELOG.en.md", "# Changes\n"),
+            _write(project_root, "LICENSE", "MIT License\n"),
+            _write(project_root, "docs/NOTES.md", "# Notes\n"),
+            _write(project_root, "docs/nested/deep.md", "# Nested\n"),
+            _write(project_root, "outside-secret.txt", "not a real secret\n"),
+        ]
+        for path in allowed:
+            resp = _get(client, headers, room_id, str(path.resolve()))
+            assert resp.status_code == 200, f"{path}: {resp.status_code} {resp.text}"
+            assert resp.json()["root_kind"] == "project"
+
+        blocked = [
+            _write(project_root, "inbox/letter.md", "nope\n"),
+            _write(project_root, "backups/copy.md", "nope\n"),
+            _write(project_root, ".env", "SECRET=1\n"),
+            _write(project_root, "tokens.local.json", "{}"),
+            _write(project_root, "agent_diary.md", "private\n"),
+            _write(project_root, ".git/config", "[core]\n"),
+        ]
+        for path in blocked:
+            resp = _get(client, headers, room_id, str(path.resolve()))
+            assert resp.status_code == 403, f"{path}: {resp.status_code} {resp.text}"
+
+
+def test_all_permission_modes_preview_any_local_file_but_keep_blacklist(hub_factory):
+    with hub_factory("preview_all_modes") as (client, _tokens, headers, settings):
+        modes = [
+            ("read_only", {}),
+            ("workspace_rw", {"permission_mode": "workspace_rw"}),
+            ("full_rw", {"permission_mode": "full_rw", "confirm_full_rw": True}),
+        ]
+        created_ids = []
+        for index, (mode, overrides) in enumerate(modes):
+            room_id = create_room(
+                client,
+                headers,
+                title=f"预览模式-{mode}",
+                **overrides,
+            )["room"]["id"]
+            created_ids.append(room_id)
+
+            root_txt = _write(settings.hub_dir.parent, f"external-note-{index}.txt", "project root\n")
+            resp = _get(client, headers, room_id, str(root_txt.resolve()))
+            assert resp.status_code == 200, f"{mode}: {resp.text}"
+            assert resp.json()["root_kind"] == "project"
+
+            with tempfile.TemporaryDirectory() as td:
+                external = Path(td)
+                note = _write(external, "sub/notes.md", "# notes\n")
+                image = _write(external, "pic.png", PNG_BYTES)
+                resp = _get(client, headers, room_id, str(note.resolve()))
+                assert resp.status_code == 200, f"{mode}: {resp.text}"
+                assert resp.json()["root_kind"] == "local"
+                assert resp.json()["content"] == "# notes\n"
+                resp = _get(client, headers, room_id, _file_url(note.resolve()))
+                assert resp.status_code == 200, f"{mode}: {resp.text}"
+                assert resp.json()["root_kind"] == "local"
+                resp = _get(client, headers, room_id, str(image.resolve()), mode="raw")
+                assert resp.status_code == 200, f"{mode}: {resp.text}"
+                assert resp.headers["content-type"].startswith("image/png")
+                for rel in (".env", "tokens.local.json", "agent_diary.md", ".git/config"):
+                    blocked = _write(external, rel, "secret\n")
+                    resp = _get(client, headers, room_id, str(blocked.resolve()))
+                    assert resp.status_code == 403, f"{mode}/{rel}: {resp.status_code} {resp.text}"
+
+            other_id = create_room(client, headers, title=f"另一个房间-{index}")["room"]["id"]
+            other_ws = _workspace(settings, other_id)
+            other_file = _write(other_ws, "secret.txt", "other room\n")
+            resp = _get(client, headers, room_id, str(other_file.resolve()))
+            assert resp.status_code == 403, f"{mode}: {resp.text}"
+
+            task_summary = _write(settings.tasks_dir, f"{room_id}_summary.md", "summary\n")
+            resp = _get(client, headers, room_id, str(task_summary.resolve()))
+            assert resp.status_code == 403, f"{mode}: {resp.text}"
 
 
 def test_auth_and_room_not_found(hub_factory):
@@ -383,5 +467,10 @@ def test_symlink_or_junction_escape_blocked(hub_factory):
 
         resp = _get(client, headers, room_id, "linked/leak.txt")
         assert resp.status_code == 403, resp.text
-        resp = _get(client, headers, room_id, str((link / "leak.txt").resolve()))
+        resp = _get(client, headers, room_id, str(link / "leak.txt"))
         assert resp.status_code == 403, resp.text
+        # The real target path is an ordinary project file under the relaxed
+        # read-only policy; only the symlink/junction path itself is rejected.
+        resp = _get(client, headers, room_id, str((outside_dir / "leak.txt").resolve()))
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["root_kind"] == "project"

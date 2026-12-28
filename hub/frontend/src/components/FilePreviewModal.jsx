@@ -138,7 +138,13 @@ export default function FilePreviewModal({ target, roomId, token, mode, onClose,
               <h3 className="fp-title">{fileData?.display_name || target.displayName}</h3>
               {fileData?.root_kind && (
                 <span className={`fp-root-badge ${fileData.root_kind}`}>
-                  {fileData.root_kind === 'hub' ? 'hub 源码' : 'workspace'}
+                  {fileData.root_kind === 'hub'
+                    ? 'hub 源码'
+                    : fileData.root_kind === 'project'
+                    ? '项目文档'
+                    : fileData.root_kind === 'local'
+                    ? '本地文件'
+                    : 'workspace'}
                 </span>
               )}
               {lineBadge && <span className="fp-line-badge">{lineBadge}</span>}

@@ -3,6 +3,7 @@
 [中文](./API_CONTRACT.md) | [English](./API_CONTRACT.en.md)
 
 > **Version**: v1.8 (v1.7 base + Settings-center storage path configuration `GET/PUT /api/config/paths`; 100% backward compatible with v1.0–v1.7) | 2026-12-28  
+> **v1.8 addendum (read-only preview relaxation)**: all rooms may preview project-root files (`root_kind="project"`) and any readable local file on any folder/drive (`root_kind="local"`) read-only; sensitive-file/secret/database/diary/data-dir and runtime-dir blacklists remain enforced (see §5.5)  
 > **v1.8 contents**: adds owner-only `GET /api/config/paths` and `PUT /api/config/paths`: six-path allow-list, source tracking (`env` / `config_file` / `default`), `locked_by_env` rejection, `confirm` gate, no-op when unchanged, `pending_restart`, running-room warnings; targeted atomic writes to the local `.env`, no hot switching, no automatic migration, `CORAL_HUB_DIR` not editable (see §8).  
 > **v1.7 contents**: `GET /api/health` adds read-only public `paths` (`project_root` / `hub_root` / `data_dir` / `tasks_dir` / `rooms_dir` / `archive_root`) so the frontend can drop hardcoded local drive paths; additive fields only, existing fields and auth unchanged.  
 > **v1.5 contents**: read-only file preview paired with the rich chat bubble enhancement (`GET /api/rooms/{id}/file`, see §5.5).  
@@ -257,13 +258,17 @@ So both `AntigravityQ1Adapter` (Xiaoqi) and `HeadlessCliAdapter` (Xiaoyu) can au
 | `path` | yes | Supports `file:///...#L10-L20` (URL-decoded and `#L...` anchor stripped), Windows absolute paths, or relative paths (**only** resolved relative to the current room's `rooms/<room_id>/workspace/`). Empty/invalid scheme returns `400`. |
 | `mode` | no | `text` (default) or `raw` (local raster images `.png/.jpg/.jpeg/.webp/.gif` only); other values return `400`. |
 
-**Allow-listed roots (only these two)**:
-1. `settings.rooms_dir / room_id / "workspace"` (current room workspace);
-2. `settings.hub_dir` (Hub source read-only).
+**Allowed roots (all rooms)**:
+1. `settings.rooms_dir / room_id / "workspace"` (current room workspace; all rooms);
+2. `settings.hub_dir` (Hub source read-only; all rooms; `data/`, `rooms/`, `archive/`, `tasks/` subtrees remain blocked);
+3. `project_root = hub_dir.parent` project root (any non-blacklisted file previewable read-only, `root_kind="project"`);
+4. any other readable local path (any folder/drive, `root_kind="local"`).
+
+> Read-only preview is no longer gated by room `permission_mode` (`read_only` / `workspace_rw` / `full_rw` behave identically); the path-safety and sensitive/runtime blacklists below still apply (preview restrictions are not write grants).
 
 **Security blocks (`403` on hit; directory requests return `400`)**:
 - Path traversal `..`, UNC/device paths (`\\server\...`, `\\?\...`), root-relative paths, NUL/control chars, ADS colon streams (`file.txt:stream`), symlink / Windows junction (checked level-by-level on the candidate and every ancestor);
-- Entire subtrees `data/`, `rooms/`, `archive/`, `tasks/` under the Hub root, plus configured `data_dir` / `dsh_home` / `tokens.local.json` / `coral_hub.db*` (**judged relative to the `hub_dir` root only**, so room files like `workspace/data/*.csv` are not blocked by mistake);
+- Entire subtrees `data/`, `rooms/`, `archive/`, `tasks/` under the Hub root; other rooms' `workspace`; project-root `inbox/`, `backups/`; configured `data_dir` / `dsh_home` / `tasks_dir` / `archive_dir` / `tokens.local.json` / `coral_hub.db*` (blocked in every room/permission mode; the `data/` check is judged relative to the `hub_dir` root only so room files like `workspace/data/*.csv` are not blocked by mistake);
 - Directory segment blacklist (case-insensitive): `.env`, `.venv`, `node_modules`, `__pycache__`, `.git`, `.pytest_cache`, `.coral_cache`, `dsh_home`;
 - Filename blacklist (case-insensitive): `.env`, `.env.*`, `*.local.json`, `tokens.*`, `q1_bridge.*`, `*.db`, `*.db-wal`, `*.db-shm`, `*.sqlite*`, `*.key`, `*.pem`, `*.pfx`, `*.secret*`, `*diary*.md` (`glass-tokens.css` does not match).
 
@@ -285,7 +290,7 @@ So both `AntigravityQ1Adapter` (Xiaoqi) and `HeadlessCliAdapter` (Xiaoyu) can au
   "sha256": "..."
 }
 ```
-`root_kind` is `"workspace"` or `"hub"`; `language` is a best-effort hint from the extension (`""` when unknown, frontend falls back); `sha256` is the raw file-byte hash. `#L...` line anchors are located by the frontend from `content` for highlighting and never written into the file.
+`root_kind` is `"workspace"`, `"hub"`, `"project"`, or `"local"` (`project` = project-root file, `local` = any other local path); `language` is a best-effort hint from the extension (`""` when unknown, frontend falls back); `sha256` is the raw file-byte hash. `#L...` line anchors are located by the frontend from `content` for highlighting and never written into the file.
 
 **Error summary**: `400` invalid params/directory; `401` unauthenticated; `403` out-of-bounds/sensitive/symlink/junction/UNC; `404` room or file missing; `413` too large; `415` binary/non-UTF-8/non-raster or extension-content mismatch.
 

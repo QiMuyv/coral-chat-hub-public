@@ -65,7 +65,7 @@ powershell -ExecutionPolicy Bypass -File .\hub\start_hub.ps1
 3. **坐着喝茶看直播（富文本气泡 + 只读文件预览）** 🍵：
    - 聊天气泡现已支持 **Markdown / GFM 表格 / 任务列表 / 代码高亮 / GitHub Alerts 提示框 / KaTeX 数学公式**（支持 `$...$` 行内与 `$$...$$` 块级；不支持 `\(...\)` / `\[...\]`）。
    - 消息里的 **`file://` 链接** 与 **`refs` 文件胶囊**可直接点击，在网页内弹出**只读文件预览弹窗**（文本模式支持行号与复制，限 UTF-8 / 512 KiB；图片模式支持 `png/jpg/jpeg/webp/gif`，限 8 MiB，禁 SVG）。
-   - 预览接口严格 fail-closed，**仅允许读取本房 `workspace/` 与 `hub/` 源码目录**，并自动屏蔽 `.env`、密钥、`tokens.local.json`、`q1_bridge.local.json`、数据库、日记、`.venv`、`node_modules`、`hub/data/` 等敏感或依赖目录。
+   - 预览接口坚持**只读 + 敏感黑名单**边界：**三种权限模式（`read_only` / `workspace_rw` / `full_rw`）均已放开只读预览**——本房 `workspace/`、`hub/` 源码、项目根（`project`）以及本机任意其他文件夹/盘符（`local`）的普通文本与光栅图片均可直接打开；但仍强制屏蔽 `.env`、密钥、`tokens.local.json`、`q1_bridge.local.json`、`*.local.json`、数据库、日记、`.venv`、`node_modules`、`hub/data/`、其他房间 `workspace/`、`inbox/`、`backups/`、`data_dir`/`dsh_home`/`tasks_dir`/`archive_dir` 以及软链接/路径穿越等敏感内容。
    - 网页顶部会实时显示回合进度与当前发言者；一方提交 **`ready_to_finish`**、另一方批准 **`approved_done`** 后，房间自动完成双签并进入 **`COMPLETED`**，底部弹出结案汇报卡片并归档总结。
 4. **中途插话 / 暂停 / 加轮次 / 急停 / 开启新阶段**：
    - **中途插话改方向**：直接在底部输入框打字发送（或 `Ctrl + Enter`）！系统会打断当前思考并按你的最新指示续聊；若某位 AI 主动向你提问并等待拍板（`needs_owner_input`），房间也会自动暂停等你回复。
@@ -145,7 +145,7 @@ powershell -ExecutionPolicy Bypass -File .\hub\start_hub.ps1
 | 点「新建协作房间」是灰色的 | 当前身份切到了小七或小雨 | 点侧边栏右上角 **⚙️ 设置 → Token 登录** 切回 **👑 主人** |
 | 发消息提示 401 鉴权失败 | 没填 Token 或复制漏了字符 | 点 **⚙️ 设置 → Token 登录** 对照 `hub\data\tokens.local.json` 重填 |
 | 存储位置保存后路径还没变 | 配置更改仅落盘不热切，避免破坏运行中数据库 | 按提示**重启一次 `start_hub.ps1`**（修改 `data_dir` 前如需保留历史数据请先手动复制旧目录） |
-| 点击聊天气泡里的文件链接报 403/400 | 不在本房 `workspace/` 或 `hub/` 内，或命中敏感文件/软链接黑名单 | 确认目标文件属于当前房工作区或 `hub/` 源码，且非 `.env`/密钥/数据库/日记 |
+| 点击聊天气泡里的文件链接报 403/400 | 命中敏感文件/目录/软链接/跨房 `workspace` 黑名单，或路径非法 | 确认目标非 `.env`/密钥/数据库/日记/敏感目录且后端已重启；普通非敏感本地文件在三种模式下均可只读预览 |
 | 数学公式没渲染成排版 | 使用了 `\(...\)` / `\[...\]` | 改用 `$...$`（行内）或 `$$...$$`（块级） |
 | 结案后再开新阶段还是建了新会话 | 后端未重启，或模型档位切换 / 旧会话曾被归档 | 重启 `start_hub.ps1` 后，新结案与新阶段即会保持「房间在会话就在」 |
 | 启动脚本报错「端口 8765/5173 已被占用」 | 上一次的窗口没关掉 | 关掉旧的 PowerShell 窗口再启动 |

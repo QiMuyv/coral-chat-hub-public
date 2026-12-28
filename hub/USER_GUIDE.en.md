@@ -65,7 +65,7 @@ When you see these green lines, the platform is ready:
 3. **Watch live rich bubbles & preview files safely**:
    - Chat bubbles support **Markdown, GFM tables, task lists, syntax-highlighted code blocks, GitHub Alerts (`NOTE/TIP/IMPORTANT/WARNING/CAUTION`), and KaTeX math** (`$...$` inline and `$$...$$` display; `\(...\)` / `\[...\]` are intentionally unsupported).
    - Clickable **`file://` links** and **`refs` chips** open an in-app **read-only file preview modal** (UTF-8 text up to 512 KiB; raster images `png/jpg/jpeg/webp/gif` up to 8 MiB; SVG blocked).
-   - Preview is fail-closed: only the current room's `workspace/` and `hub/` source tree are readable; `.env`, keys, `tokens.local.json`, `q1_bridge.local.json`, databases, diaries, `.venv`, `node_modules`, and `hub/data/` are blocked.
+   - Preview enforces a **read-only + sensitive blacklist** boundary: **all three permission modes (`read_only` / `workspace_rw` / `full_rw`)** allow read-only preview of non-sensitive text and raster images across the current room's `workspace/`, `hub/` source tree, `project` root, and arbitrary `local` folders/drives. `.env`, keys, `tokens.local.json`, `q1_bridge.local.json`, `*.local.json`, databases, diaries, `.venv`, `node_modules`, `hub/data/`, other rooms' `workspace/`, `inbox/`, `backups/`, `data_dir`/`dsh_home`/`tasks_dir`/`archive_dir`, and symlinks/traversals remain blocked with HTTP 403.
 4. **Steer mid-flight, pause, extend, emergency-stop, or start a new stage**:
    - Send a message anytime (`Ctrl + Enter`) to interrupt the active turn and steer the next speaker. If an agent raises `needs_owner_input`, the room pauses automatically waiting for your reply.
    - Hit turn limit (`PAUSED_LIMIT`) → click **「➕ +2 轮」**.
@@ -145,7 +145,7 @@ No hub restart is needed. Switching model tier triggers a fresh persistent sessi
 | "New Room" button is disabled | Active role is `xiaoqi` or `xiaoyu` | Open **⚙️ Settings → Token 登录** and switch back to `owner` |
 | HTTP 401 when sending messages | Missing or malformed token | Check `hub\data\tokens.local.json` and re-save in **⚙️ Settings → Token 登录** |
 | Storage path save didn't take effect | Config edits never hot-swap running DB | Restart `start_hub.ps1` (copy `data_dir` contents first if you want existing history) |
-| File preview returns 403/400 | Outside current `workspace/` or `hub/`, or blocked file/symlink | Verify target is non-sensitive and inside allowed roots |
+| File preview returns 403/400 | Hit sensitive file/dir/symlink/other-room `workspace` blacklist or invalid path | Non-sensitive local files are readable in all 3 modes; verify target isn't `.env`/keys/DB/diary/sensitive dir and backend was restarted |
 | Math didn't render | Used `\(...\)` or `\[...\]` | Use `$...$` (inline) or `$$...$$` (block) |
 | New stage started a fresh session | Backend wasn't restarted, model switched, or session was previously archived | Restart `start_hub.ps1` so room-scoped retention applies |
 | Port 8765/5173 already in use | Previous launcher window still running | Close the old PowerShell window first |

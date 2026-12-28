@@ -3,6 +3,7 @@
 [中文](./API_CONTRACT.md) | [English](./API_CONTRACT.en.md)
 
 > **版本**：v1.8（v1.7 基础 + 设置中心存储位置配置 `GET/PUT /api/config/paths`；100% 向后兼容 v1.0–v1.7）｜2026-12-28  
+> **v1.8 增补（只读预览权限放宽）**：所有房间均可只读预览项目根文件（`root_kind="project"`）及本机任意可读文件（任意文件夹/盘符，`root_kind="local"`）；继续保留敏感文件/密钥/数据库/日记/数据目录与运行时目录黑名单（详见 §5.5）  
 > **v1.8 内容**：新增仅 `owner` 可用的 `GET /api/config/paths` 与 `PUT /api/config/paths`：6 项存储路径白名单、来源追踪（`env` / `config_file` / `default`）、`locked_by_env` 拒绝、`confirm` 闸门、无变化 noop、`pending_restart`、运行中房间警告；定向原子写回本地 `.env`，不热切、不自动迁移、不开放 `CORAL_HUB_DIR`（详见 §8）  
 > **v1.7 内容**：`GET /api/health` 新增只读公开 `paths`（`project_root` / `hub_root` / `data_dir` / `tasks_dir` / `rooms_dir` / `archive_root`），供前端去除本机盘符硬编码；纯加法字段，原字段与鉴权不变  
 > **v1.5 内容**：聊天气泡增强配套的只读文件预览（`GET /api/rooms/{id}/file`，详见 §5.5）  
@@ -257,13 +258,17 @@
 | `path` | 是 | 支持 `file:///...#L10-L20`（URL 解码并剥离 `#L...` 行号锚点）、Windows 绝对路径、或相对路径（**仅**相对当前房间 `rooms/<room_id>/workspace/` 解析）。空值/非法 scheme 返回 `400`。 |
 | `mode` | 否 | `text`（默认）或 `raw`（仅本地光栅图片 `.png/.jpg/.jpeg/.webp/.gif`）；其他值返回 `400`。 |
 
-**白名单根目录（仅这两个）**：
-1. `settings.rooms_dir / room_id / "workspace"`（当前房间工作区）；
-2. `settings.hub_dir`（Hub 源码只读）。
+**允许读根（所有房间）**：
+1. `settings.rooms_dir / room_id / "workspace"`（当前房间工作区；所有房间）；
+2. `settings.hub_dir`（Hub 源码只读；所有房间，仍封锁 `data/`、`rooms/`、`archive/`、`tasks/` 整棵子树）；
+3. `project_root = hub_dir.parent` 项目根（所有非黑名单文件均可只读预览，`root_kind="project"`）；
+4. 本机任意其他可读路径（任意文件夹/盘符，`root_kind="local"`）。
+
+> 只读预览不再受房间 `permission_mode` 限制（`read_only` / `workspace_rw` / `full_rw` 行为一致）；但仍继续执行以下路径安全与敏感/运行时黑名单（预览限制不等于写入授权）。
 
 **安全封锁（命中返回 `403`；目录请求返回 `400`）**：
 - 路径穿越 `..`、UNC/设备路径（`\\server\...`、`\\?\...`）、根相对路径、空字节/控制字符、ADS 冒号流（`file.txt:stream`）、symlink / Windows junction（候选及所有祖先逐级检查）；
-- Hub 根下 `data/`、`rooms/`、`archive/`、`tasks/` 整棵子树，以及配置的 `data_dir` / `dsh_home` / `tokens.local.json` / `coral_hub.db*`（**仅相对 `hub_dir` 根判断**，不误封房间 `workspace/data/*.csv`）；
+- Hub 根下 `data/`、`rooms/`、`archive/`、`tasks/` 整棵子树；其他房间的 `workspace`；项目根 `inbox/`、`backups/`；配置的 `data_dir` / `dsh_home` / `tasks_dir` / `archive_dir` / `tokens.local.json` / `coral_hub.db*`（任何房间/权限模式均封锁；`data/` 判断仅相对 `hub_dir` 根，不误封房间 `workspace/data/*.csv`）；
 - 目录段黑名单（大小写不敏感）：`.env`、`.venv`、`node_modules`、`__pycache__`、`.git`、`.pytest_cache`、`.coral_cache`、`dsh_home`；
 - 文件名黑名单（大小写不敏感）：`.env`、`.env.*`、`*.local.json`、`tokens.*`、`q1_bridge.*`、`*.db`、`*.db-wal`、`*.db-shm`、`*.sqlite*`、`*.key`、`*.pem`、`*.pfx`、`*.secret*`、`*diary*.md`（`glass-tokens.css` 不命中）。
 
@@ -285,7 +290,7 @@
   "sha256": "..."
 }
 ```
-`root_kind` 为 `"workspace"` 或 `"hub"`；`language` 按后缀尽力给出（未知返回 `""`，前端兜底）；`sha256` 为原始文件字节哈希。`#L...` 行号锚点由前端据 `content` 定位高亮，不写入文件内容。
+`root_kind` 为 `"workspace"`、`"hub"`、`"project"` 或 `"local"`（`project` = 项目根文件，`local` = 本机其他路径）；`language` 按后缀尽力给出（未知返回 `""`，前端兜底）；`sha256` 为原始文件字节哈希。`#L...` 行号锚点由前端据 `content` 定位高亮，不写入文件内容。
 
 **错误码汇总**：`400` 参数非法/目录；`401` 未鉴权；`403` 越界/敏感/symlink/junction/UNC；`404` 房间或文件不存在；`413` 超大小；`415` 二进制/非 UTF-8/非光栅图或扩展名与内容不符。
 
