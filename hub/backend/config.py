@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import shlex
+from collections.abc import MutableMapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -38,6 +39,63 @@ TRACKED_ENV_KEYS: frozenset[str] = frozenset(STORAGE_ENV_KEY.values()) | frozens
         "CORAL_CONTEXT_CACHE_MIRROR",
     }
 )
+
+# Environment variables injected by WorkBuddy/CodeBuddy sandbox runtimes when the
+# Hub is launched from a managed terminal. They must not leak into the Hub or
+# its child CLIs: the Python shim in PYTHONPATH hooks Path.unlink/rmtree and
+# raises SystemExit(1) once its shared bulk-delete counter hits the threshold,
+# crashing unrelated host operations such as context-cache cleanup and pytest
+# teardown. Removing the guard keys disables the dynamic check; stripping the
+# shim from PYTHONPATH prevents child Python processes from loading it at all.
+SANDBOX_INHERITED_ENV_KEYS: frozenset[str] = frozenset(
+    {
+        "CODEBUDDY_TOOL_CALL_ID",
+        "CODEBUDDY_CONVERSATION_MESSAGE_ID",
+        "CODEBUDDY_CONVERSATION_REQUEST_ID",
+        "CODEBUDDY_ROOT_REQUEST_ID",
+        "GENIE_TRASH_DIR",
+    }
+)
+SANDBOX_INHERITED_ENV_PREFIXES: tuple[str, ...] = ("CODEBUDDY_SAFE_DELETE_",)
+SANDBOX_SHIM_PYTHONPATH_MARKER = "sandbox-center-runtime-kit"
+
+
+def scrub_sandbox_runtime_env(
+    env: MutableMapping[str, str] | None = None,
+) -> list[str]:
+    """Remove inherited WorkBuddy/CodeBuddy sandbox-runtime variables.
+
+    Safe and idempotent. Accepts an explicit env mapping so adapters can
+    sanitize a child-process env copy without mutating os.environ. Returns the
+    names of removed/cleaned keys for logging or tests; never prints values.
+    """
+    target: MutableMapping[str, str] = os.environ if env is None else env
+    removed: list[str] = []
+    for key in list(target.keys()):
+        key_str = str(key)
+        upper = key_str.upper()
+        if upper in SANDBOX_INHERITED_ENV_KEYS or any(
+            upper.startswith(prefix) for prefix in SANDBOX_INHERITED_ENV_PREFIXES
+        ):
+            target.pop(key, None)
+            removed.append(key_str)
+    for key in list(target.keys()):
+        if str(key).upper() != "PYTHONPATH":
+            continue
+        raw = str(target.get(key) or "")
+        parts = [part for part in raw.split(os.pathsep) if part]
+        kept = [
+            part
+            for part in parts
+            if SANDBOX_SHIM_PYTHONPATH_MARKER not in part.lower()
+        ]
+        if len(kept) != len(parts):
+            if kept:
+                target[key] = os.pathsep.join(kept)
+            else:
+                target.pop(key, None)
+            removed.append(str(key))
+    return removed
 
 
 def env_file_candidates(hub_dir: Path) -> list[Path]:

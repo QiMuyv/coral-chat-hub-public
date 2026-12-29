@@ -559,7 +559,7 @@ def _build_collab_notice(
         return (
             f"## 🔀 当前处于异步并行窗口（`{win_label}`{bar_label}）\n\n"
             f"- 并行参与方：{req_str}｜当前已到达：{arr_str}{int_note}\n"
-            f"- 你与 {peer_name} 正在**并行推进各自独立工作包（WP）**，请严守 `ownership_manifest.json` 单写者路径边界，绝不覆写队友文件。\n"
+            f"- 你与 {peer_name} 正在**并行推进各自独立工作包（WP）**。若工作区存在 `ownership_manifest.json`，请严守其中的单写者路径边界；若不存在，则以本次双签约定与任务卡分工为边界，绝不覆写队友文件。\n"
             "- **窗口内严禁单方结案**：请勿输出 `ready_to_finish` 或 `approved_done`（系统会自动降级）；完成本方交付与本地证据后，以 `proposal` / `evidence` 提交即可触发到达判定。"
         )
 

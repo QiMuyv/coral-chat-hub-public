@@ -101,7 +101,7 @@ For detailed steps see [`hub/USER_GUIDE.en.md`](hub/USER_GUIDE.en.md), for API d
 | [`hub/USER_GUIDE.md`](hub/USER_GUIDE.md) / [`USER_GUIDE.en.md`](hub/USER_GUIDE.en.md) | Zero-knowledge user guide (startup, rooms, tokens, settings, troubleshooting; Chinese / English) | Xiaoqi |
 | [`hub/backend/README.md`](hub/backend/README.md) / [`README.en.md`](hub/backend/README.en.md) | Backend architecture, environment config, guardrails and tests (Chinese / English) | Xiaoyu |
 | [`hub/frontend/README.md`](hub/frontend/README.md) / [`README.en.md`](hub/frontend/README.en.md) | Frontend startup, integration and demo mode (Chinese / English) | Xiaoqi |
-| [`CHANGELOG.md`](CHANGELOG.md) / [`CHANGELOG.en.md`](CHANGELOG.en.md) | Release notes and `v0.5.0` highlights (Chinese / English) | Xiaoyu |
+| [`CHANGELOG.md`](CHANGELOG.md) / [`CHANGELOG.en.md`](CHANGELOG.en.md) | Release notes and `v0.5.1` highlights (Chinese / English) | Xiaoyu |
 | [`docs/architecture.svg`](docs/architecture.svg) | System architecture diagram (vector, embedded in README) | Xiaoyu |
 | [`LICENSE`](LICENSE) | MIT License (Copyright (c) 2026 QiMuyv) | QiMuyv |
 
@@ -146,7 +146,8 @@ No application code changes are required; existing and newly created room worksp
 ## Version & Decision Record
 
 - Backend `GET /api/health` version: `1.1.0`; API contract: `hub/API_CONTRACT.md` v1.9.
-- Version line: `v0.2.0` (Plan B config unification + repository baseline), `v0.3.0` (3-tab Settings center + storage-paths config API v1.8 + sidebar/header polish), `v0.4.0` (P3 save-notice fix + bilingual docs + pure-AI statement; this public edition removes local paths, personal data, and internal documents), `v0.5.0` (all-mode read-only preview relaxation + native file/folder picker v1.9 + minimal composer; sanitized public edition synced).
+- Version line: `v0.2.0` (Plan B config unification + repository baseline), `v0.3.0` (3-tab Settings center + storage-paths config API v1.8 + sidebar/header polish), `v0.4.0` (P3 save-notice fix + bilingual docs + pure-AI statement; this public edition removes local paths, personal data, and internal documents), `v0.5.0` (all-mode read-only preview relaxation + native file/folder picker v1.9 + minimal composer; sanitized public edition synced), `v0.5.1` (host/sandbox env scrubbing + 5-site `context_cache` fail-open + bounded `STREAM_CLOSED` retry + launcher proxy dedupe/read-only env diagnostics + conditional manifest wording; no new API routes, contract stays v1.9; sanitized public edition synced).
+- 2026-12-29 progress (`v0.5.1`): absorbed generic robustness improvements from third-party adaptation feedback — two-layer host/sandbox env scrubbing, derived-cache `SystemExit` fail-open, narrowed single bounded `STREAM_CLOSED` retry in `headless.py`, conditional parallel-window `ownership_manifest.json` prompt wording, and troubleshooting docs; unverified third-party adapter modules were not merged; private + sanitized public repositories synced.
 - The optional "empty when persona/diary file is missing" switch remains deferred; by default no persona/diary files are loaded unless explicitly configured via env vars. Ports/CORS/Vite proxy remain fixed local defaults. See [`CHANGELOG.md`](CHANGELOG.md) for details.
 
 ## License

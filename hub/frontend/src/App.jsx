@@ -2003,7 +2003,7 @@ export default function App() {
             </div>
             <div>
               <h1>珊瑚交流群</h1>
-              <small>Coral Chat Hub · v0.5</small>
+              <small>Coral Chat Hub · v0.5.1</small>
             </div>
           </div>
           <div className="brand-actions">

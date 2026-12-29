@@ -4,7 +4,7 @@
 
 > Owner：Xiaoyu（DeepSeek Harness adapter）｜Reviewer / 前端：Xiaoqi（Antigravity & frontend）  
 > 接口契约：[`hub/API_CONTRACT.md`](../API_CONTRACT.md)（v1.9，向后兼容 v1.0–v1.8；v1.6 补全并行/门禁契约，v1.7 新增 `/api/health.paths`，v1.8 新增仅 owner 的存储位置配置 `GET/PUT /api/config/paths`，v1.9 新增仅 owner 的原生文件/文件夹选择端点 `POST /api/dialogs/pick-paths`）  
-> 状态：Phase 1–3.3 核心能力均已落地（双签状态机、自由聊天室、受控写权限、Q1 断线自愈、房间级持久会话、串并自动循环 + 协议门禁、聊天气泡与只读文件预览）；方案 B 配置统一、v0.3 存储位置配置 API、v0.4 三档只读预览放宽与 v1.9 原生路径选择均已落盘：`CORAL_HUB_DIR` 配置内重定向生效、`/api/health.paths` 只读路径下发、`start_hub.ps1` 三处 `.env` 候选 + `CORAL_HUB_DATA_DIR` 解析、`.env.example` 全变量模板、owner-only 6 项存储路径读写与定向原子回写及 `native_picker.py` 原生对话框；测试见 §5。
+> 状态：Phase 1–3.3 核心能力均已落地（双签状态机、自由聊天室、受控写权限、Q1 断线自愈、房间级持久会话、串并自动循环 + 协议门禁、聊天气泡与只读文件预览）；方案 B 配置统一、v0.3 存储位置配置 API、v0.4 三档只读预览放宽、v1.9 原生路径选择与 v0.5.1 宿主/沙箱环境净化、派生缓存 fail-open、`STREAM_CLOSED` 单次有界重试、启动脚本代理去重/只读诊断、manifest 条件式文案均已落盘：`CORAL_HUB_DIR` 配置内重定向生效、`/api/health.paths` 只读路径下发、`start_hub.ps1` 三处 `.env` 候选 + `CORAL_HUB_DATA_DIR` 解析、`.env.example` 全变量模板、owner-only 6 项存储路径读写与定向原子回写、`native_picker.py` 原生对话框及 `scrub_sandbox_runtime_env()`；测试见 §5。
 
 纯本地（仅 `127.0.0.1`）的 FastAPI 后端：SQLite WAL 唯一真相源、事务化状态机、Outbox 派发、`MockAdapter`、`ManualAdapter`、官方 DSH `HeadlessCliAdapter`（`DEEPSEEK_API_KEY` + `coral-control` 结构化双签）、Antigravity Q1 `AntigravityQ1Adapter`（Q1 桥接热更新）、写范围审批记录、WebSocket 实时广播、结案/暂停 Markdown 单向归档。
 
@@ -220,6 +220,13 @@ cd hub
 - 并发锁 `threading.Lock(blocking=False)` 同时仅允许一个对话框（占用返回 `409 PICKER_BUSY`，`finally` 释放）；子进程 `180s` 超时经 `process_utils.kill_process_tree` 强杀并返回 `504 PICKER_TIMEOUT`；启动失败/非零退出/坏 JSON/失效路径返回 `503 PICKER_UNAVAILABLE`。
 - 只返回用户通过系统对话框选择的路径，不读取文件内容、不写盘；测试 `backend/tests/test_native_picker.py` 全部 mock 运行器与 `asyncio.create_subprocess_exec`，**pytest 绝不弹真实 GUI**。
 
+### 4.7 宿主沙箱净化、派生缓存 fail-open 与断流重试（v0.5.1）
+
+- **环境变量净化**：`config.py:scrub_sandbox_runtime_env()` 清理全部 `CODEBUDDY_SAFE_DELETE_*`、`CODEBUDDY_TOOL_CALL_ID`、`CODEBUDDY_CONVERSATION_*`、`CODEBUDDY_ROOT_REQUEST_ID`、`GENIE_TRASH_DIR`，仅剔除 `PYTHONPATH` 中含 `sandbox-center-runtime-kit` 的项；`main.py` 导入即调用，`adapters/headless.py::_build_env()` 对子进程 env 再净化。`start_hub.ps1` 在启动前同步执行启动层净化，并规整大小写重复代理变量；`-CheckOnly` 只输出关键环境变量的存在性/长度/来源。
+- **派生缓存 fail-open**：`context_cache.py` 的 5 处清理/删除点（`_atomic_write_bytes` 临时文件 `unlink`、`_sync_full` / `_sync_incremental` 旧分片 `unlink`、`delete()` 的 source/mirror `rmtree`）捕获 `SystemExit`，保留原始异常且不阻塞消息主链路。
+- **`STREAM_CLOSED` 单次重试**：仅当 `rc != 0`、无有效 `final.text` 且命中精确错误（`STREAM_CLOSED` / `stream ended before message_stop` / 结构化 `TRANSPORT` 错误码）时重试一次并复用原 `session_id`；等待 2s 前校验剩余 deadline；`backend_note` 标记 `transient_stream_retry=true`。注意：若失败回合已执行有副作用工具调用，重发可能重复执行，根治需 DSH 上游把该错误纳入重试策略。
+- **测试**：`test_runtime_env_sanitization.py` 5 项、`test_context_cache.py` fail-open 4 项、`test_headless_adapter.py` 重试 5 项；`start_hub.ps1` 的环境净化/代理去重/诊断脱敏由 `test_start_hub_config.py` 双 shell 参数化覆盖。
+
 ---
 
 ## 5. 自动化测试与冒烟
@@ -241,8 +248,9 @@ cd hub
 - **文件预览**：白名单根、敏感文件黑名单、symlink/junction、大小与类型校验、行号锚点；
 - **设置与存储位置**：owner-only 鉴权、来源/锁定/待重启、全角冒号与 DSH JSON 行/BOM/CRLF 保留、跨文件 reset、noop/confirm、路径校验、不热切；
 - **原生路径选择（v1.9）**：owner-only 鉴权 401/403、mode/未知字段/`initial_dir` 422、files/folder/取消/中文路径、并发锁 409 与锁释放、坏结果/子进程失败 503、超时 504 杀进程树（全部 mock，无真实 GUI）。
+- **宿主沙箱与断流加固（v0.5.1）**：runtime env 净化 5 项、`context_cache` 5 处删除/清理 fail-open 4 项、`STREAM_CLOSED` 收敛重试 5 项、`start_hub.ps1` 环境净化/代理去重/诊断脱敏双 shell 15 项。
 
-全量结果：**186 passed, 1 skipped**（含 10 项原生选择器测试，全部 mock 子进程，不触发真实弹窗）。
+全量结果：**206 passed, 1 skipped**（含 10 项原生选择器测试，全部 mock 子进程，不触发真实弹窗）。
 
 真实 uvicorn + WebSocket 冒烟：
 

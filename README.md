@@ -101,7 +101,7 @@ powershell -ExecutionPolicy Bypass -File .\hub\start_hub.ps1
 | [`hub/USER_GUIDE.md`](hub/USER_GUIDE.md) / [`USER_GUIDE.en.md`](hub/USER_GUIDE.en.md) | 零基础使用指南（启动、建房、令牌、设置、排障；中/英） | Xiaoqi |
 | [`hub/backend/README.md`](hub/backend/README.md) / [`README.en.md`](hub/backend/README.en.md) | 后端架构、环境配置、安全护栏与测试说明（中/英） | Xiaoyu |
 | [`hub/frontend/README.md`](hub/frontend/README.md) / [`README.en.md`](hub/frontend/README.en.md) | 前端启动、联调与演示模式说明（中/英） | Xiaoqi |
-| [`CHANGELOG.md`](CHANGELOG.md) / [`CHANGELOG.en.md`](CHANGELOG.en.md) | 版本变更记录与 `v0.5.0` 发布说明（中/英） | Xiaoyu |
+| [`CHANGELOG.md`](CHANGELOG.md) / [`CHANGELOG.en.md`](CHANGELOG.en.md) | 版本变更记录与 `v0.5.1` 发布说明（中/英） | Xiaoyu |
 | [`docs/architecture.svg`](docs/architecture.svg) | 系统架构矢量图（README 首页展示） | Xiaoyu |
 | [`LICENSE`](LICENSE) | MIT License（Copyright (c) 2026 QiMuyv） | QiMuyv |
 
@@ -146,7 +146,8 @@ icacls "<project-root>\rooms" /remove:g "<DOMAIN\USER>"
 ## 版本与决策记录
 
 - 后端 `GET /api/health` 版本：`1.1.0`；接口契约：`hub/API_CONTRACT.md` v1.9。
-- 版本线：`v0.2.0`（配置统一方案 B + 仓库基线）、`v0.3.0`（设置中心 3 分页 + 存储位置配置 API v1.8 + 侧栏/Header 优化）、`v0.4.0`（设置保存提示 P3 修复 + 中英双语文档 + 纯 AI 生成声明；公开脱敏版已移除本机路径、个人数据与内部文档）、`v0.5.0`（三档只读预览放宽 + 原生文件/文件夹选择器 v1.9 + 极简编辑框；公开脱敏版同步）。
+- 版本线：`v0.2.0`（配置统一方案 B + 仓库基线）、`v0.3.0`（设置中心 3 分页 + 存储位置配置 API v1.8 + 侧栏/Header 优化）、`v0.4.0`（设置保存提示 P3 修复 + 中英双语文档 + 纯 AI 生成声明；公开脱敏版已移除本机路径、个人数据与内部文档）、`v0.5.0`（三档只读预览放宽 + 原生文件/文件夹选择器 v1.9 + 极简编辑框；公开脱敏版同步）、`v0.5.1`（宿主/沙箱环境变量净化 + `context_cache` 5 处 fail-open + `STREAM_CLOSED` 单次有界重试 + 启动脚本代理去重/只读环境诊断 + manifest 条件式文案；无新增 API 路由，契约保持 v1.9；公开脱敏版同步）。
+- 2026-12-29 进展（`v0.5.1`）：吸收第三方适配反馈中的通用稳健性改进——宿主/沙箱环境变量双层净化、派生缓存 `SystemExit` fail-open、`headless.py` 收敛版 `STREAM_CLOSED` 单次有界重试、并行窗口 `ownership_manifest.json` 条件式提示词与排障文档；不合入未通过 live 验收的第三方适配模块，私仓 + 公开脱敏仓同步发布。
 - 人格卡/日记「若不存在则置空」选项暂缓，当前默认不加载、需显式配置路径；端口/CORS/Vite 代理保持本地固定默认值。详见 [`CHANGELOG.md`](CHANGELOG.md)。
 
 ## License

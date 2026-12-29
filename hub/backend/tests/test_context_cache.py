@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from backend import context_cache as context_cache_mod
 from backend.context_cache import ContextCache, DEFAULT_CHUNK_SIZE, SCHEMA_VERSION, sync_room_cache
 
 
@@ -325,3 +326,85 @@ def test_cache_rejects_junction_room_dir_and_never_deletes_outside(tmp_path: Pat
     finally:
         if link.is_junction():
             os.rmdir(link)
+
+
+def test_atomic_write_cleanup_preserves_original_error_on_guard_systemexit(tmp_path: Path, monkeypatch) -> None:
+    target = tmp_path / "out.txt"
+
+    def fail_replace(src, dst):
+        raise OSError("simulated replace failure")
+
+    def guard_like_unlink(self, *args, **kwargs):
+        if self.name.startswith(f".{target.name}."):
+            raise SystemExit(1)
+        raise AssertionError(f"unexpected unlink: {self}")
+
+    monkeypatch.setattr(context_cache_mod.os, "replace", fail_replace)
+    monkeypatch.setattr(Path, "unlink", guard_like_unlink)
+    with pytest.raises(OSError, match="simulated replace failure"):
+        context_cache_mod._atomic_write_bytes(target, b"payload")
+    assert not target.exists()
+    assert list(tmp_path.glob(f".{target.name}.*"))
+
+
+def test_full_sync_stale_chunk_unlink_is_fail_open_on_guard_systemexit(tmp_path: Path, monkeypatch) -> None:
+    cache = ContextCache(tmp_path / "cache")
+    room_id = "R-20261226-10"
+    chunks_dir = tmp_path / "cache" / room_id / "chunks"
+    chunks_dir.mkdir(parents=True, exist_ok=True)
+    stale = chunks_dir / "seq_9999_9999.md"
+    stale.write_text("stale chunk", encoding="utf-8")
+
+    original_unlink = Path.unlink
+
+    def guard_like_unlink(self, *args, **kwargs):
+        if self.name == stale.name:
+            raise SystemExit(1)
+        return original_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", guard_like_unlink)
+    res = cache.sync(room_id, make_messages(2))
+    assert res.ok and res.rebuilt
+    assert (chunks_dir / "seq_0001_0002.md").is_file()
+    assert stale.is_file()
+
+
+def test_incremental_sync_stale_chunk_unlink_is_fail_open_on_guard_systemexit(tmp_path: Path, monkeypatch) -> None:
+    cache = ContextCache(tmp_path / "cache")
+    room_id = "R-20261226-10"
+    first = cache.sync(room_id, make_messages(2))
+    assert first.ok
+    chunks_dir = tmp_path / "cache" / room_id / "chunks"
+    stale = chunks_dir / "seq_0001_0002.md"
+    assert stale.is_file()
+
+    original_unlink = Path.unlink
+
+    def guard_like_unlink(self, *args, **kwargs):
+        if self.name == stale.name:
+            raise SystemExit(1)
+        return original_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", guard_like_unlink)
+    res = cache.sync(room_id, make_messages(3))
+    assert res.ok and res.rebuilt is False
+    assert (chunks_dir / "seq_0001_0003.md").is_file()
+    assert stale.is_file()
+    assert "| 3 |" in (tmp_path / "cache" / room_id / "index.md").read_text(encoding="utf-8")
+
+
+def test_cache_delete_rmtree_is_fail_open_on_guard_systemexit(tmp_path: Path, monkeypatch) -> None:
+    cache = ContextCache(tmp_path / "cache")
+    room_id = "R-20261226-10"
+    assert cache.sync(room_id, make_messages(2)).ok
+    mirror = tmp_path / "mirror"
+    mirror.mkdir()
+    calls: list[str] = []
+
+    def guard_like_rmtree(path, *args, **kwargs):
+        calls.append(str(path))
+        raise SystemExit(1)
+
+    monkeypatch.setattr(context_cache_mod.shutil, "rmtree", guard_like_rmtree)
+    assert cache.delete(room_id, mirror_dir=mirror) is False
+    assert len(calls) == 2

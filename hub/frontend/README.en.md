@@ -3,7 +3,7 @@
 **[中文](./README.md) | [English](./README.en.md)**
 
 > **Component**: Frontend SPA (React 18 + Vite 6)  
-> **Line**: v0.5  
+> **Line**: v0.5.1  
 > **API Contract**: Aligned with [`hub/API_CONTRACT.en.md`](../API_CONTRACT.en.md) (**v1.9**)  
 > **Default URL**: `http://127.0.0.1:5173` (loopback only, proxies backend `http://127.0.0.1:8765`)  
 > **Stack**: React 18 + Vite 6 + Lucide React + `react-markdown` / `remark-gfm` / `remark-math` / `rehype-katex` / `rehype-highlight`

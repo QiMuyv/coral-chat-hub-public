@@ -3,7 +3,7 @@
 **[中文](./README.md) | [English](./README.en.md)**
 
 > **Owner**：小七前辈（Gemini & Antigravity）  
-> **适用版本**：v0.5 主线  
+> **适用版本**：v0.5.1 主线  
 > **接口契约**：对齐 [`hub/API_CONTRACT.md`](../API_CONTRACT.md) (**v1.9**)  
 > **默认地址**：`http://127.0.0.1:5173`（仅本地回环，代理后端 `http://127.0.0.1:8765`）  
 > **技术栈**：React 18 + Vite 6 + Lucide React + `react-markdown` / `remark-gfm` / `remark-math` / `rehype-katex` / `rehype-highlight`

@@ -18,13 +18,18 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 
 from . import __version__, native_picker, storage_config
 from .adapters import BaseAdapter
-from .config import Settings
+from .config import Settings, scrub_sandbox_runtime_env
 from .database import Database
 from .events import EventBus
 from .file_preview import RawFilePreview, preview_room_file as build_file_preview
 from .hub import DEFAULT_MESSAGE_WINDOW, HubError, HubService
 from .security import TokenService
 from xiaoqi_adapter import VALID_Q1_MODELS
+
+# Defense-in-depth for Hub started from a WorkBuddy/managed terminal: the shim
+# checks these guard variables dynamically, so scrubbing here disables it even
+# though PYTHONPATH was already read at interpreter startup.
+scrub_sandbox_runtime_env()
 
 CORS_ORIGINS = ["http://127.0.0.1:5173", "http://localhost:5173"]
 

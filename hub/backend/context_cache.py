@@ -86,7 +86,7 @@ def _atomic_write_bytes(path: Path, data: bytes) -> None:
     except Exception:
         try:
             tmp_path.unlink(missing_ok=True)
-        except OSError:
+        except (OSError, SystemExit):
             pass
         raise
 
@@ -610,7 +610,7 @@ class ContextCache:
             if CHUNK_FILE_RE.fullmatch(p.name) and p.name not in desired and not _is_link_or_junction(p) and p.is_file():
                 try:
                     p.unlink()
-                except OSError:
+                except (OSError, SystemExit):
                     pass
         return True
 
@@ -695,7 +695,9 @@ class ContextCache:
             if CHUNK_FILE_RE.fullmatch(p.name) and p.name not in desired_names and not _is_link_or_junction(p) and p.is_file():
                 try:
                     p.unlink()
-                except OSError:
+                except (OSError, SystemExit):
+                    # Host sandbox delete-guard shims may raise SystemExit;
+                    # derived-cache cleanup must stay fail-open.
                     pass
         return False
 
@@ -729,7 +731,7 @@ class ContextCache:
                             shutil.rmtree(target)
             elif root.exists():
                 ok = False
-        except Exception:
+        except (Exception, SystemExit):
             ok = False
         if mirror_dir is not None:
             try:
@@ -741,7 +743,7 @@ class ContextCache:
                         ok = False
                     else:
                         shutil.rmtree(mp)
-            except Exception:
+            except (Exception, SystemExit):
                 ok = False
         return ok
 

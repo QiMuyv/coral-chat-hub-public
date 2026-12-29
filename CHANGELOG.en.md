@@ -3,7 +3,24 @@
 [中文](./CHANGELOG.md) | [English](./CHANGELOG.en.md)
 
 > This repository follows semantic-versioning-style release notes; the internal API contract version (`hub/API_CONTRACT.md`) is versioned independently.  
-> This file corresponds to the **sanitized public edition**: local paths, personal data, and internal document references have been removed; functionality matches v0.5.0.
+> This file corresponds to the **sanitized public edition**: local paths, personal data, and internal document references have been removed; functionality matches v0.5.1.
+
+## [v0.5.1] - 2026-12-29
+
+### Fixed
+- **Host/sandbox environment scrubbing (Hub launched from WorkBuddy/CodeBuddy terminals)**: `backend/config.py` adds `scrub_sandbox_runtime_env()` to remove `CODEBUDDY_SAFE_DELETE_*` prefixes, `CODEBUDDY_TOOL_CALL_ID`, `CODEBUDDY_CONVERSATION_*`, `CODEBUDDY_ROOT_REQUEST_ID`, and `GENIE_TRASH_DIR`, and to drop only `PYTHONPATH` entries containing `sandbox-center-runtime-kit`; `main.py` calls it at import time, `adapters/headless.py` scrubs child env again, and `start_hub.ps1` applies two-layer pre-launch scrubbing.
+- **Derived-cache delete fail-open**: all 5 cleanup/delete sites in `context_cache.py` (atomic-write temp file, full/incremental stale chunks, source/mirror `delete`) catch `SystemExit`, preventing host safe-delete guards from turning message APIs into HTTP 500 and wedging derived caches.
+- **Bounded `STREAM_CLOSED` retry**: `adapters/headless.py` adds a single narrowed retry (exact `STREAM_CLOSED` / `stream ended before message_stop` / structured `TRANSPORT` error code; no valid `final.text`; same `session_id`; remaining `deadline` verified before the 2s wait; `transient_stream_retry=true` in `backend_note`; docs honestly note possible duplicate tool side effects).
+- **Windows launcher hardening**: `start_hub.ps1` canonicalizes case-colliding proxy variables (`HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` / `NO_PROXY`) to avoid `Start-Process` raising `Item has already been added`; adds a `Get-Command npm` fallback; `-CheckOnly` reports read-only env diagnostics (presence/length/source only, never values).
+- **Parallel-window manifest wording**: `xiaoqi_adapter/protocol.py` now states the `ownership_manifest.json` boundary conditionally (obey it when present; otherwise follow the dual-signed agreement and task split); the validator remains fail-closed and does not auto-generate the manifest.
+- **Bilingual docs**: USER_GUIDE / README / backend README gain a "Third-Party CLI Adaptation & Host Sandbox Troubleshooting" section; sidebar and guide versions bump to `v0.5.1`.
+
+### Changed
+- No new API routes; the API contract remains v1.9 (31 HTTP + 1 WS = 32 routes). Third-party adapter modules without live acceptance are not merged.
+- The sanitized public edition is synchronized with v0.5.1 while continuing to remove local paths, personal data, and internal document references.
+
+### Verification
+- Full backend `pytest backend/tests xiaoqi_adapter/tests -q`: **206 passed, 1 skipped**; `test_start_hub_config.py` (PowerShell 5.1 + 7 parameterized) **15 passed**; frontend `node --test` 12 pass and `npm run build` passed.
 
 ## [v0.5.0] - 2026-12-29
 

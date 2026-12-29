@@ -3,7 +3,24 @@
 [中文](./CHANGELOG.md) | [English](./CHANGELOG.en.md)
 
 > 本仓库采用语义化版本风格的发布说明；内部接口契约版本（`hub/API_CONTRACT.md`）独立编号。  
-> 本文件对应**公开脱敏版**：已移除本机路径、个人数据与内部文档引用，功能与 v0.5.0 一致。
+> 本文件对应**公开脱敏版**：已移除本机路径、个人数据与内部文档引用，功能与 v0.5.1 一致。
+
+## [v0.5.1] - 2026-12-29
+
+### 修复
+- **宿主/沙箱环境变量净化（WorkBuddy/CodeBuddy 终端启动场景）**：`backend/config.py` 新增 `scrub_sandbox_runtime_env()`，清理 `CODEBUDDY_SAFE_DELETE_*` 前缀、`CODEBUDDY_TOOL_CALL_ID`、`CODEBUDDY_CONVERSATION_*`、`CODEBUDDY_ROOT_REQUEST_ID`、`GENIE_TRASH_DIR`，并仅剔除 `PYTHONPATH` 中包含 `sandbox-center-runtime-kit` 的项；`main.py` 导入即调用，`adapters/headless.py` 子进程环境再次净化；`start_hub.ps1` 增加启动前双层净化。
+- **派生缓存删除 fail-open**：`context_cache.py` 全部 5 处清理/删除点（`_atomic_write_bytes` 临时文件、full/incremental 旧分片、source/mirror `delete`）捕获 `SystemExit`，避免宿主 safe-delete guard 导致消息接口 500 与派生缓存不可用。
+- **`STREAM_CLOSED` 有界重试**：`adapters/headless.py` 新增收敛版单次重试（仅精确匹配 `STREAM_CLOSED` / `stream ended before message_stop` / 结构化 `TRANSPORT` 错误码；无有效 `final.text`；保留 `session_id`；等待 2s 前校验剩余 deadline；`backend_note` 标注 `transient_stream_retry=true`；文档诚实说明工具副作用重复风险）。
+- **Windows 启动脚本加固**：`start_hub.ps1` 规整大小写重复代理变量（`HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` / `NO_PROXY`）避免 `Start-Process` 报 `Item has already been added`；npm 检测补 `Get-Command npm` 回退；`-CheckOnly` 增加只读环境诊断（仅存在性/长度/来源，不输出值）。
+- **并行窗口 manifest 文案**：`xiaoqi_adapter/protocol.py` 改为条件式 `ownership_manifest.json` 边界说明（文件存在则严守，不存在则以双签约定与任务分工为准）；校验器仍 fail-closed，不自动生成 manifest。
+- **双语文档**：USER_GUIDE / README / backend README 增「第三方 CLI 适配与宿主沙箱兼容性」排障说明；侧边栏与指南版本升 `v0.5.1`。
+
+### 变更
+- 无新增 API 路由，接口契约保持 v1.9（31 HTTP + 1 WS = 32 条路由）；不合入未通过 live 验收的第三方适配模块。
+- 公开脱敏版同步 v0.5.1，继续移除本机路径、个人数据与内部文档引用。
+
+### 验证
+- 后端全量 `pytest backend/tests xiaoqi_adapter/tests -q`：**206 passed, 1 skipped**；`test_start_hub_config.py`（PowerShell 5.1 + 7 参数化）**15 passed**；前端 `node --test` 12 pass、`npm run build` 通过。
 
 ## [v0.5.0] - 2026-12-29
 

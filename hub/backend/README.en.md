@@ -4,7 +4,7 @@
 
 > Owner: Xiaoyu (DeepSeek Harness adapter) | Reviewer / Frontend: Xiaoqi (Antigravity & frontend)  
 > API contract: [`hub/API_CONTRACT.md`](../API_CONTRACT.en.md) (v1.9, backward compatible with v1.0–v1.8; v1.6 completed parallel/gate contracts, v1.7 added `/api/health.paths`, v1.8 added owner-only storage path configuration `GET/PUT /api/config/paths`, v1.9 added owner-only native file/folder picker `POST /api/dialogs/pick-paths`)  
-> Status: Phase 1–3.3 core capabilities are all implemented (dual-sign state machine, free chat rooms, scoped write permissions, Q1 reconnect self-healing, room-scoped persistent sessions, sync/parallel loop + protocol gate, rich chat bubbles and read-only file preview); Plan B config unification, the v0.3 storage-path configuration API, the v0.4 all-mode read-only preview relaxation and the v1.9 native picker are implemented: in-config `CORAL_HUB_DIR` redirection, read-only `/api/health.paths`, `start_hub.ps1` three `.env` candidates + `CORAL_HUB_DATA_DIR` parsing, full `.env.example` template, owner-only 6-path read/write with targeted atomic rewrite, and `native_picker.py`; see §5 for tests.
+> Status: Phase 1–3.3 core capabilities are all implemented (dual-sign state machine, free chat rooms, scoped write permissions, Q1 reconnect self-healing, room-scoped persistent sessions, sync/parallel loop + protocol gate, rich chat bubbles and read-only file preview); Plan B config unification, the v0.3 storage-path configuration API, the v0.4 all-mode read-only preview relaxation, the v1.9 native picker, and v0.5.1 host/sandbox env scrubbing, derived-cache fail-open, bounded `STREAM_CLOSED` retry, launcher proxy dedupe/read-only diagnostics, and conditional manifest wording are implemented: in-config `CORAL_HUB_DIR` redirection, read-only `/api/health.paths`, `start_hub.ps1` three `.env` candidates + `CORAL_HUB_DATA_DIR` parsing, full `.env.example` template, owner-only 6-path read/write with targeted atomic rewrite, `native_picker.py`, and `scrub_sandbox_runtime_env()`; see §5 for tests.
 
 A pure-local (`127.0.0.1` only) FastAPI backend: SQLite WAL single source of truth, transactional state machine, Outbox dispatch, `MockAdapter`, `ManualAdapter`, official DSH `HeadlessCliAdapter` (`DEEPSEEK_API_KEY` + `coral-control` structured dual sign-off), Antigravity Q1 `AntigravityQ1Adapter` (hot-refresh Q1 bridge), write-scope approvals, realtime WebSocket broadcast, and one-way Markdown export on completion/pause.
 
@@ -220,6 +220,13 @@ Strictly aligned with [`hub/API_CONTRACT.md`](../API_CONTRACT.en.md):
 - Concurrency lock `threading.Lock(blocking=False)` allows one dialog at a time (busy returns `409 PICKER_BUSY`, released in `finally`); child timeout `180s` force-kills the process tree via `process_utils.kill_process_tree` and returns `504 PICKER_TIMEOUT`; spawn failure/non-zero exit/bad JSON/missing paths return `503 PICKER_UNAVAILABLE`.
 - Returns only paths selected via the OS dialog; never reads file contents or writes disk; `backend/tests/test_native_picker.py` mocks the runner and `asyncio.create_subprocess_exec`, so **pytest never opens a real GUI**.
 
+### 4.7 Host sandbox scrubbing, derived-cache fail-open and stream retry (v0.5.1)
+
+- **Environment scrubbing**: `config.py:scrub_sandbox_runtime_env()` removes all `CODEBUDDY_SAFE_DELETE_*`, `CODEBUDDY_TOOL_CALL_ID`, `CODEBUDDY_CONVERSATION_*`, `CODEBUDDY_ROOT_REQUEST_ID`, and `GENIE_TRASH_DIR` variables, and drops only `PYTHONPATH` entries containing `sandbox-center-runtime-kit`; `main.py` calls it at import time and `adapters/headless.py::_build_env()` scrubs child env again. `start_hub.ps1` also performs pre-launch scrubbing, canonicalizes case-colliding proxy variables, and `-CheckOnly` reports presence/length/source only.
+- **Derived-cache fail-open**: all 5 cleanup/delete sites in `context_cache.py` (`_atomic_write_bytes` temp-file `unlink`, `_sync_full` / `_sync_incremental` stale-chunk `unlink`, source/mirror `rmtree` in `delete()`) catch `SystemExit`, preserve the original exception, and never block the message path.
+- **Single bounded `STREAM_CLOSED` retry**: only when `rc != 0`, there is no valid `final.text`, and the error matches exactly (`STREAM_CLOSED` / `stream ended before message_stop` / structured `TRANSPORT` error code) does the adapter retry once with the same `session_id`; remaining deadline is checked before the 2s wait and `backend_note` records `transient_stream_retry=true`. Caveat: if the failed turn already executed side-effecting tool calls, re-sending may repeat them; the root fix belongs in DSH's provider retry policy.
+- **Tests**: 5 `test_runtime_env_sanitization.py` tests, 4 fail-open tests in `test_context_cache.py`, 5 retry tests in `test_headless_adapter.py`; `test_start_hub_config.py` covers launcher scrubbing, proxy deduplication, and diagnostics redaction under both PowerShell 5.1 and 7.
+
 ---
 
 ## 5. Automated Tests & Smoke
@@ -241,8 +248,9 @@ Coverage:
 - **File preview**: allow-listed roots, sensitive-file blacklist, symlink/junction, size/type checks, line anchors;
 - **Settings & storage paths**: owner-only auth, source/locked/pending, fullwidth colon + DSH JSON line/BOM/CRLF preservation, cross-file reset, noop/confirm, path validation, no hot switch;
 - **Native path picker (v1.9)**: owner-only auth 401/403, mode/unknown fields/`initial_dir` 422, files/folder/cancel/Chinese paths, busy lock 409 and release, bad result/child failure 503, timeout 504 process-tree kill (all mocked; never opens a real GUI).
+- **Host sandbox & stream hardening (v0.5.1)**: 5 runtime-env scrubbing tests, 4 `context_cache` fail-open tests, 5 narrowed `STREAM_CLOSED` retry tests, and 15 `start_hub.ps1` dual-shell tests for env scrubbing/proxy dedupe/diagnostics redaction.
 
-Full result: **186 passed, 1 skipped** (including 10 native-picker tests, all mocking the subprocess boundary and never opening a real dialog).
+Full result: **206 passed, 1 skipped** (including 10 native-picker tests, all mocking the subprocess boundary and never opening a real dialog).
 
 Real uvicorn + WebSocket smoke:
 

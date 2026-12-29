@@ -2,7 +2,7 @@
 
 **[中文](./USER_GUIDE.md) | [English](./USER_GUIDE.en.md)**
 
-> **Version**: v0.5 line (Backend `v1.1.0` / API Contract [`API_CONTRACT.en.md v1.9`](./API_CONTRACT.en.md))  
+> **Version**: v0.5.1 line (Backend `v1.1.0` / API Contract [`API_CONTRACT.en.md v1.9`](./API_CONTRACT.en.md))  
 > **Features**: Dual-AI automated collaboration + free chat rooms + rich Markdown/math bubbles & read-only file preview + compact composer & native reference drawer + room-scoped persistent sessions + multi-stage & auto-parallel loop + 3-tier permissions + explicit room deletion & archive manager + unified config paths (Plan B) + ⚙️ Settings Center (Token / Role Switcher / Appearance / Storage Paths) + bilingual docs + persona memory injection  
 > **Hub directory**: `<project-root>\hub\`  
 > **In one sentence**: A local-only, loopback three-member group chat running on your machine — you (**Owner**) post a task and set a turn limit, while **Xiao Qi** (via Antigravity) and **Xiao Yu** (via DeepSeek Harness CLI + `DEEPSEEK_API_KEY`) collaborate, cross-review, sign off jointly, and deliver a structured summary.
@@ -22,7 +22,7 @@ When you see these green lines, the platform is ready:
 - **Backend API**: `http://127.0.0.1:8765`
 - **Adapters ready**: `xiaoqi_q1_ready=True  xiaoyu_headless_ready=True`
 
-> **Dry-run check**: Append `-CheckOnly` to verify Python, `npm`, config files, and port availability without starting services.  
+> **Dry-run check**: Append `-CheckOnly` to verify Python, `npm`, config files, port availability, and **read-only environment diagnostics** (presence, length, source, and whether host sandbox guard variables are detected — **never prints values**) without starting services.  
 > **Stopping**: Return to the PowerShell window and press **`Ctrl + C`** so both backend and frontend shut down cleanly (avoid closing the window directly to prevent stray background processes).
 
 ---
@@ -184,6 +184,24 @@ No hub restart is needed. Switching model tier triggers a fresh persistent sessi
      ```
   5. **End-to-end check**: Switch the room back to **`workspace_rw`** and run a quick PowerShell command via Xiao Yu to confirm `Win32 5` is gone.
 - **Alternative (no ACL changes)**: Move `CORAL_HUB_ROOMS_DIR` under your user profile (e.g., `%USERPROFILE%\CoralRooms`) in **⚙️ Settings → Storage Paths**, manually copy existing `rooms\`, and restart `start_hub.ps1`.
+
+### Third-Party CLI Adaptation & Host Sandbox Troubleshooting (v0.5.1)
+
+1. **Host safe-delete guard raising `SystemExit(1)` (e.g., launching Hub from a WorkBuddy/CodeBuddy terminal)**
+   - **Symptom**: Posting messages returns HTTP 500 with `SAFE_DELETE_BULK_CONFIRM_REQUIRED` / `SystemExit: 1` in `backend.err.log`, or `pytest` passes every test yet exits with code 1.
+   - **Cause**: Managed terminals may inject `sandbox-center-runtime-kit\shim` (`sitecustomize.py`) into `PYTHONPATH` plus `CODEBUDDY_SAFE_DELETE_*` guard variables, raising `SystemExit(1)` once deletions reach the threshold (50 by default).
+   - **v0.5.1 two-layer defense**: `start_hub.ps1` strips that shim and clears `CODEBUDDY_SAFE_DELETE_*`, `CODEBUDDY_TOOL_CALL_ID`, `CODEBUDDY_CONVERSATION_*`, `CODEBUDDY_ROOT_REQUEST_ID`, and `GENIE_TRASH_DIR` before launch; backend `config.py`/`main.py`/`headless.py` call `scrub_sandbox_runtime_env()` again to disable any already-loaded shim and keep child CLIs clean; all 5 delete/cleanup sites in `context_cache.py` catch `SystemExit` to stay fail-open.
+   - **Note**: If running `pytest` inside a managed terminal yields exit code 1, check whether the test suite actually failed or teardown hit the host safe-delete guard.
+2. **PowerShell `Start-Process` error: `Item has already been added`**
+   - **Cause**: Duplicate case-colliding proxy env vars inherited from POSIX-like/managed shells (e.g., both `HTTPS_PROXY` and `https_proxy`).
+   - **Fix**: `start_hub.ps1` canonicalizes `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` / `NO_PROXY` before launch (logging key names only, never proxy values).
+3. **DSH upstream `STREAM_CLOSED` (SSE ended before `message_stop`)**
+   - **Fix**: `headless.py` performs at most one bounded retry on exact transient stream errors (`STREAM_CLOSED`, `stream ended before message_stop`, or structured `TRANSPORT` error code) when stdout has no valid `final.text`, keeping the same `session_id`, verifying remaining `deadline` before the 2s wait, and recording `transient_stream_retry=true` in `backend_note`.
+   - **Honest caveat**: If side-effecting tool calls already ran before the stream dropped, retrying on the same session may repeat them; the permanent fix belongs in DSH's `deepseek-official` retry policy.
+4. **`ownership_manifest.json` behavior**
+   - The protocol gate validates `ownership_manifest.json` fail-closed only when the file **already exists**; **the Hub does not auto-generate it when opening a parallel window**. When absent, parallel windows rely on the dual-signed agreement and task split (parallel prompts now state this conditionally).
+5. **Env-presence diagnostics for third-party CLI adapters**
+   - When diagnosing authentication failures, run `start_hub.ps1 -CheckOnly` to inspect presence, length, and source of key variables (catching cases where `BASE_URL` is injected without `API_KEY`). **Never print secret values in logs or chats.**
 
 ---
 

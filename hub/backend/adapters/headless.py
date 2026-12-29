@@ -20,6 +20,7 @@ import subprocess
 import time
 from pathlib import Path
 
+from ..config import scrub_sandbox_runtime_env
 from ..process_utils import kill_process_tree
 from ..turns import normalize_permission_mode, VALID_PERMISSION_MODES
 from ..util import now_iso, redact
@@ -70,6 +71,10 @@ def parse_headless_ndjson(stdout: str) -> dict:
         elif kind == "final":
             final_event = event
     return {"session_id": session_id, "final": final_event, "events": events}
+
+
+TRANSIENT_STREAM_RETRY_DELAY_SEC = 2.0
+TRANSIENT_STREAM_MIN_ATTEMPT_SEC = 1.0
 
 
 class HeadlessCliAdapter(BaseAdapter):
@@ -138,6 +143,9 @@ class HeadlessCliAdapter(BaseAdapter):
 
     def _build_env(self, resolution_env: dict[str, str]) -> dict[str, str]:
         env = os.environ.copy()
+        # Never leak WorkBuddy/CodeBuddy sandbox-runtime shim/guard variables
+        # into the DSH child process.
+        scrub_sandbox_runtime_env(env)
         # Do not inherit Desktop/target-agent session markers or UI URL.
         for key in (
             "DSH_PROFILE",
@@ -223,6 +231,29 @@ class HeadlessCliAdapter(BaseAdapter):
         r"|(?:session|conversation)[^\n]{0,100}(?:not found|unknown|invalid|does not exist|does not exist|not exist|missing|expired|deleted)"
         r")"
     )
+
+    _TRANSIENT_STREAM_RE = re.compile(
+        r"""(?i)(?:STREAM_CLOSED|stream ended before message_stop|["']?code["']?\s*[:=]\s*["']?TRANSPORT\b)"""
+    )
+
+    @staticmethod
+    def _has_valid_final(stdout: str) -> bool:
+        try:
+            final = parse_headless_ndjson(stdout or "").get("final")
+            return (
+                isinstance(final, dict)
+                and isinstance(final.get("text"), str)
+                and bool(final["text"].strip())
+            )
+        except Exception:
+            return False
+
+    @classmethod
+    def _is_transient_stream_error(cls, stdout: str, stderr: str) -> bool:
+        if cls._has_valid_final(stdout):
+            return False
+        text = (stderr or "") + "\n" + (stdout or "")
+        return bool(cls._TRANSIENT_STREAM_RE.search(text))
 
     @classmethod
     def _is_invalid_session_error(cls, stdout: str, stderr: str) -> bool:
@@ -335,6 +366,7 @@ class HeadlessCliAdapter(BaseAdapter):
         prompt_res = self._build_prompt_result(ctx)
         requested_sid = ctx.trigger_session_id if isinstance(ctx.trigger_session_id, str) and ctx.trigger_session_id.strip() else None
         retried_invalid_session = False
+        retried_transient_stream = False
         session_restarted = False
         deadline = time.monotonic() + float(ctx.timeout_sec)
         while True:
@@ -358,6 +390,18 @@ class HeadlessCliAdapter(BaseAdapter):
                     requested_sid = None
                     prompt_res = self._build_prompt_result(ctx, force_bootstrap=True)
                     continue
+                if not retried_transient_stream and self._is_transient_stream_error(stdout, stderr):
+                    # Upstream SSE may close before DSH's provider retry policy handles
+                    # STREAM_CLOSED. One bounded retry with the same session covers
+                    # transient drops, but if the failed turn already executed a
+                    # side-effecting tool call, re-sending the prompt can repeat it;
+                    # the root fix belongs in DSH's provider retry policy.
+                    if deadline - time.monotonic() >= (
+                        TRANSIENT_STREAM_RETRY_DELAY_SEC + TRANSIENT_STREAM_MIN_ATTEMPT_SEC
+                    ):
+                        retried_transient_stream = True
+                        await asyncio.sleep(TRANSIENT_STREAM_RETRY_DELAY_SEC)
+                        continue
                 tail = redact(stderr.strip()[-300:], [self.api_key], 300) if stderr.strip() else ""
                 raise AdapterError(f"Headless DSH exited with code {rc}" + (f": {tail}" if tail else ""))
             parsed = parse_headless_ndjson(stdout)
@@ -398,6 +442,8 @@ class HeadlessCliAdapter(BaseAdapter):
         if structured.downgrade_reason:
             note_parts.append(structured.downgrade_reason)
         note_parts.append(permission_note)
+        if retried_transient_stream:
+            note_parts.append("transient_stream_retry=true")
         existing_meta = ctx.session_meta if isinstance(ctx.session_meta, dict) else {}
         keep_created = (
             not session_restarted

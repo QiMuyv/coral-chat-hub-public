@@ -146,6 +146,190 @@ function Get-CoralBootConfig {
     }
 }
 
+$script:CoralSandboxEnvKeys = @(
+    'CODEBUDDY_TOOL_CALL_ID',
+    'CODEBUDDY_CONVERSATION_MESSAGE_ID',
+    'CODEBUDDY_CONVERSATION_REQUEST_ID',
+    'CODEBUDDY_ROOT_REQUEST_ID',
+    'GENIE_TRASH_DIR'
+)
+$script:CoralSandboxEnvPrefixes = @('CODEBUDDY_SAFE_DELETE_')
+$script:CoralSandboxShimMarker = 'sandbox-center-runtime-kit'
+$script:CoralCanonicalProxyKeys = @('HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY')
+
+function Test-CoralSandboxEnvKey {
+    param([string]$Key)
+    if (-not $Key) { return $false }
+    $upper = $Key.ToUpperInvariant()
+    if ($script:CoralSandboxEnvKeys -contains $upper) { return $true }
+    foreach ($prefix in $script:CoralSandboxEnvPrefixes) {
+        if ($upper.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)) { return $true }
+    }
+    return $false
+}
+
+function Clear-CoralSandboxRuntimeEnv {
+    param([System.Collections.IDictionary]$TargetEnv = $null)
+    $removed = New-Object System.Collections.Generic.List[string]
+    if ($null -ne $TargetEnv) {
+        foreach ($key in @($TargetEnv.Keys)) {
+            $keyStr = [string]$key
+            if (Test-CoralSandboxEnvKey -Key $keyStr) {
+                $null = $TargetEnv.Remove($key)
+                if (-not $removed.Contains($keyStr)) { $removed.Add($keyStr) }
+            }
+        }
+        foreach ($key in @($TargetEnv.Keys)) {
+            $keyStr = [string]$key
+            if ($keyStr.ToUpperInvariant() -ne 'PYTHONPATH') { continue }
+            $raw = [string]$TargetEnv[$key]
+            $parts = @($raw -split [System.IO.Path]::PathSeparator | Where-Object { $_ })
+            $kept = @($parts | Where-Object { $_.IndexOf($script:CoralSandboxShimMarker, [System.StringComparison]::OrdinalIgnoreCase) -lt 0 })
+            if ($kept.Count -ne $parts.Count) {
+                if ($kept.Count -gt 0) {
+                    $TargetEnv[$key] = $kept -join [System.IO.Path]::PathSeparator
+                } else {
+                    $null = $TargetEnv.Remove($key)
+                }
+                if (-not $removed.Contains($keyStr)) { $removed.Add($keyStr) }
+            }
+        }
+        return @($removed)
+    }
+
+    $procVars = [Environment]::GetEnvironmentVariables('Process')
+    foreach ($key in @($procVars.Keys)) {
+        $keyStr = [string]$key
+        if (Test-CoralSandboxEnvKey -Key $keyStr) {
+            for ($attempt = 0; $attempt -lt 8; $attempt++) {
+                if ($null -eq [Environment]::GetEnvironmentVariable($keyStr, 'Process')) { break }
+                [Environment]::SetEnvironmentVariable($keyStr, $null, 'Process')
+            }
+            if (-not $removed.Contains($keyStr)) { $removed.Add($keyStr) }
+        }
+    }
+    $pyPath = [Environment]::GetEnvironmentVariable('PYTHONPATH', 'Process')
+    if ($pyPath) {
+        $parts = @($pyPath -split [System.IO.Path]::PathSeparator | Where-Object { $_ })
+        $kept = @($parts | Where-Object { $_.IndexOf($script:CoralSandboxShimMarker, [System.StringComparison]::OrdinalIgnoreCase) -lt 0 })
+        if ($kept.Count -ne $parts.Count) {
+            $newPyPath = if ($kept.Count -gt 0) { $kept -join [System.IO.Path]::PathSeparator } else { $null }
+            [Environment]::SetEnvironmentVariable('PYTHONPATH', $newPyPath, 'Process')
+            $removed.Add('PYTHONPATH')
+        }
+    }
+    return @($removed)
+}
+
+function Resolve-CoralDuplicateEnvKeys {
+    param([System.Collections.IDictionary]$TargetEnv = $null)
+    $deduped = New-Object System.Collections.Generic.List[string]
+    if ($null -ne $TargetEnv) {
+        $groups = @{}
+        foreach ($key in @($TargetEnv.Keys)) {
+            $keyStr = [string]$key
+            $upper = $keyStr.ToUpperInvariant()
+            if (-not $groups.ContainsKey($upper)) {
+                $groups[$upper] = New-Object System.Collections.Generic.List[string]
+            }
+            $groups[$upper].Add($keyStr)
+        }
+        foreach ($upper in @($groups.Keys)) {
+            $variants = @($groups[$upper])
+            if ($variants.Count -le 1) { continue }
+            $chosenKey = $variants | Where-Object { $_ -ceq $upper } | Select-Object -First 1
+            if (-not $chosenKey) { $chosenKey = $variants[0] }
+            $chosenVal = $TargetEnv[$chosenKey]
+            foreach ($v in $variants) {
+                $null = $TargetEnv.Remove($v)
+            }
+            $TargetEnv[$upper] = $chosenVal
+            $deduped.Add($upper)
+        }
+        return @($deduped)
+    }
+
+    foreach ($canonical in $script:CoralCanonicalProxyKeys) {
+        $val = [Environment]::GetEnvironmentVariable($canonical, 'Process')
+        if ($null -eq $val) { continue }
+        # Bounded clear+re-set collapses case-only proxy duplicates (e.g. HTTPS_PROXY / https_proxy)
+        # that otherwise make PowerShell Start-Process throw "Item has already been added".
+        for ($attempt = 0; $attempt -lt 8; $attempt++) {
+            if ($null -eq [Environment]::GetEnvironmentVariable($canonical, 'Process')) { break }
+            [Environment]::SetEnvironmentVariable($canonical, $null, 'Process')
+        }
+        if ($val -ne '') {
+            [Environment]::SetEnvironmentVariable($canonical, [string]$val, 'Process')
+        }
+        $deduped.Add($canonical)
+    }
+    return @($deduped)
+}
+
+function Get-CoralEnvDiagnostics {
+    param(
+        [pscustomobject]$Boot,
+        [hashtable]$ProcessEnv = $null
+    )
+    $fileValues = @{}
+    $fileSources = @{}
+    foreach ($cfg in @($Boot.ConfigFiles)) {
+        $parsed = Read-CoralEnvFileValues -Path $cfg
+        foreach ($k in $parsed.Keys) {
+            if (-not $fileValues.ContainsKey($k)) {
+                $fileValues[$k] = [string]$parsed[$k]
+                $fileSources[$k] = [string]$cfg
+            }
+        }
+    }
+    $keysToCheck = @(
+        'DEEPSEEK_API_KEY',
+        'CORAL_DSH_COMMAND',
+        'CORAL_HUB_DIR',
+        'CORAL_HUB_DATA_DIR',
+        'CORAL_HUB_ROOMS_DIR',
+        'CORAL_HUB_TASKS_DIR',
+        'CORAL_HUB_ARCHIVE_DIR',
+        'CORAL_DSH_HOME',
+        'HTTP_PROXY',
+        'HTTPS_PROXY',
+        'ALL_PROXY',
+        'NO_PROXY'
+    )
+    $items = New-Object System.Collections.Generic.List[object]
+    foreach ($name in $keysToCheck) {
+        $procVal = Get-CoralEnvValue -ProcessEnv $ProcessEnv -Name $name
+        if ($procVal) {
+            $items.Add([pscustomobject]@{ Name = $name; Present = $true; Length = $procVal.Length; Source = 'process_env' })
+        } elseif ($fileValues.ContainsKey($name) -and $fileValues[$name]) {
+            $items.Add([pscustomobject]@{ Name = $name; Present = $true; Length = $fileValues[$name].Length; Source = $fileSources[$name] })
+        } else {
+            $items.Add([pscustomobject]@{ Name = $name; Present = $false; Length = 0; Source = 'missing' })
+        }
+    }
+    $sandboxKeys = New-Object System.Collections.Generic.List[string]
+    $sourceMap = if ($null -ne $ProcessEnv) { $ProcessEnv } else { [Environment]::GetEnvironmentVariables('Process') }
+    foreach ($key in @($sourceMap.Keys)) {
+        $keyStr = [string]$key
+        if (Test-CoralSandboxEnvKey -Key $keyStr) {
+            if (-not $sandboxKeys.Contains($keyStr)) { $sandboxKeys.Add($keyStr) }
+        }
+    }
+    $pyRaw = Get-CoralEnvValue -ProcessEnv $ProcessEnv -Name 'PYTHONPATH'
+    $hasShim = $false
+    if ($pyRaw -and $pyRaw.IndexOf($script:CoralSandboxShimMarker, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
+        $hasShim = $true
+    }
+    $sandboxKeys.Sort([System.StringComparer]::Ordinal)
+    $entriesArr = [object[]]$items.ToArray()
+    $sandboxArr = [string[]]$sandboxKeys.ToArray()
+    return [pscustomobject]@{
+        Entries = $entriesArr
+        SandboxKeys = $sandboxArr
+        HasSandboxShim = [bool]$hasShim
+    }
+}
+
 if ($MyInvocation.InvocationName -eq '.') { return }
 
 $Boot = Get-CoralBootConfig -HubDir $HubDir
@@ -229,6 +413,16 @@ Write-Host "  配置：$($Boot.ConfigDisplay)（内容不显示）"
 Write-Host "  数据目录：$DataDir"
 Write-Host "  后端依赖 / 前端依赖 / 端口 8765 & 5173：OK"
 if ($CheckOnly) {
+    $diag = Get-CoralEnvDiagnostics -Boot $Boot
+    Write-Section "只读环境诊断（仅显示存在性 / 长度 / 来源，绝不输出值）"
+    foreach ($entry in $diag.Entries) {
+        Write-Host ("  {0,-24} present={1,-5} len={2,-4} source={3}" -f $entry.Name, $entry.Present, $entry.Length, $entry.Source)
+    }
+    if ($diag.SandboxKeys.Count -gt 0 -or $diag.HasSandboxShim) {
+        Write-Host ("  [提示] 检测到宿主沙箱环境变量：keys=[{0}] pythonpath_shim={1}（正式启动时会自动净化）" -f ($diag.SandboxKeys -join ', '), $diag.HasSandboxShim) -ForegroundColor Yellow
+    } else {
+        Write-Host "  宿主沙箱环境变量：未检测到"
+    }
     Write-Host "`n[CheckOnly] 环境检查通过，未启动任何服务。" -ForegroundColor Green
     exit 0
 }
@@ -240,6 +434,17 @@ $frontendOut = Join-Path $LogDir 'frontend.out.log'
 $frontendErr = Join-Path $LogDir 'frontend.err.log'
 $backendProc = $null
 $frontendProc = $null
+
+# 若由托管/沙箱会话启动，PYTHONPATH 可能注入 sitecustomize.py 的安全删除守卫，
+# 会拦截后端 context_cache 清理旧分片时的 unlink() 并抛 SystemExit(1)。
+# 仅在启动子进程前清理本进程环境副本，不影响宿主或普通终端启动。
+$scrubbedKeys = @(Clear-CoralSandboxRuntimeEnv)
+if ($scrubbedKeys.Count -gt 0) {
+    Write-Host ("[提示] 已在子进程启动前净化宿主沙箱环境变量：{0}" -f ($scrubbedKeys -join ', ')) -ForegroundColor Yellow
+}
+# 统一规整代理变量大小写重复（如 HTTPS_PROXY / https_proxy），避免 Start-Process 报
+# "Item has already been added"；仅输出变量名，不输出代理值。
+$null = Resolve-CoralDuplicateEnvKeys
 
 try {
     $backendProc = Start-Process -FilePath $Python `

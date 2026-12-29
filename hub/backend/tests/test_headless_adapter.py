@@ -18,6 +18,7 @@ from backend.adapters import (
     DispatchContext,
     HeadlessCliAdapter,
 )
+from backend.adapters import headless as headless_mod
 from backend.adapters.headless import parse_headless_ndjson
 
 FAKE_CLI = Path(__file__).with_name("fake_headless_cli.py")
@@ -528,3 +529,121 @@ def test_headless_forwards_pause_boundary_seq_for_dual_bucket_prompt(tmp_path, m
     legacy_prompt = adapter._build_prompt(ctx)
     assert "暂停期间新增的主人消息（共 2 条，seq=3..5" in legacy_prompt
     assert pre_marker not in legacy_prompt
+
+
+def _session_line(session_id: str) -> str:
+    return json.dumps({"type": "session", "sessionId": session_id, "cwd": "C:/ws"}) + "\n"
+
+
+def _final_line(session_id: str, text: str) -> str:
+    return json.dumps(
+        {
+            "type": "final",
+            "sessionId": session_id,
+            "reason": {"kind": "completed"},
+            "text": text,
+        },
+        ensure_ascii=False,
+    ) + "\n"
+
+
+def test_transient_stream_closed_retries_once_with_same_session(tmp_path, monkeypatch):
+    monkeypatch.setattr(headless_mod, "TRANSIENT_STREAM_RETRY_DELAY_SEC", 0.01)
+    adapter = make_adapter(tmp_path)
+    calls: list[str | None] = []
+
+    async def fake_invoke(ctx, **kwargs):
+        calls.append(kwargs["session_id"])
+        sid = kwargs["session_id"] or "session-retry-1"
+        if len(calls) == 1:
+            return (
+                1,
+                _session_line(sid),
+                "STREAM_CLOSED: DeepSeek Messages stream ended before message_stop",
+            )
+        return 0, _session_line(sid) + _final_line(sid, "恢复后的正常回复"), ""
+
+    monkeypatch.setattr(adapter, "_invoke_cli", fake_invoke)
+    ctx = make_ctx(tmp_path, timeout=10.0, trigger_session_id="session-retry-1")
+    result = asyncio.run(adapter.dispatch(ctx))
+    assert calls == ["session-retry-1", "session-retry-1"]
+    assert result.session_id == "session-retry-1"
+    assert result.session_restarted is False
+    assert "恢复后的正常回复" in result.content
+    assert "transient_stream_retry=true" in result.backend_note
+
+
+def test_transient_stream_regex_rejects_bare_transport_prose(tmp_path, monkeypatch):
+    cls = HeadlessCliAdapter
+    assert cls._is_transient_stream_error("", "STREAM_CLOSED")
+    assert cls._is_transient_stream_error("", "stream ended before message_stop")
+    assert cls._is_transient_stream_error("", '{"error":{"code":"TRANSPORT"}}')
+    assert cls._is_transient_stream_error("", "code=TRANSPORT")
+    assert not cls._is_transient_stream_error("", "warning: TRANSPORT layer initialized")
+    assert not cls._is_transient_stream_error("", "normal answer mentions TRANSPORT")
+    assert not cls._is_transient_stream_error(
+        _session_line("sid") + _final_line("sid", "partial final answer"),
+        "STREAM_CLOSED",
+    )
+
+    adapter = make_adapter(tmp_path)
+    calls: list[str | None] = []
+
+    async def fake_invoke(ctx, **kwargs):
+        calls.append(kwargs["session_id"])
+        return 1, _session_line("session-x"), "warning: TRANSPORT layer initialized"
+
+    monkeypatch.setattr(adapter, "_invoke_cli", fake_invoke)
+    with pytest.raises(AdapterError):
+        asyncio.run(adapter.dispatch(make_ctx(tmp_path, timeout=10.0)))
+    assert len(calls) == 1
+
+
+def test_valid_final_prevents_transient_stream_retry(tmp_path, monkeypatch):
+    adapter = make_adapter(tmp_path)
+    calls: list[str | None] = []
+
+    async def fake_invoke(ctx, **kwargs):
+        calls.append(kwargs["session_id"])
+        return (
+            1,
+            _session_line("session-x") + _final_line("session-x", "already produced partial answer"),
+            "STREAM_CLOSED: stream ended before message_stop",
+        )
+
+    monkeypatch.setattr(adapter, "_invoke_cli", fake_invoke)
+    with pytest.raises(AdapterError):
+        asyncio.run(adapter.dispatch(make_ctx(tmp_path, timeout=10.0)))
+    assert len(calls) == 1
+
+
+def test_transient_stream_retry_skipped_when_deadline_too_short(tmp_path, monkeypatch):
+    adapter = make_adapter(tmp_path)
+    calls: list[str | None] = []
+
+    async def fake_invoke(ctx, **kwargs):
+        calls.append(kwargs["session_id"])
+        return 1, _session_line("session-x"), "STREAM_CLOSED: stream ended before message_stop"
+
+    monkeypatch.setattr(adapter, "_invoke_cli", fake_invoke)
+    with pytest.raises(AdapterError):
+        asyncio.run(adapter.dispatch(make_ctx(tmp_path, timeout=2.0)))
+    assert len(calls) == 1
+
+
+def test_transient_stream_retry_failure_is_bounded_and_redacted(tmp_path, monkeypatch):
+    monkeypatch.setattr(headless_mod, "TRANSIENT_STREAM_RETRY_DELAY_SEC", 0.01)
+    secret = "sk-test-super-secret-key-1234567890"
+    adapter = make_adapter(tmp_path, api_key=secret)
+    calls: list[str | None] = []
+
+    async def fake_invoke(ctx, **kwargs):
+        calls.append(kwargs["session_id"])
+        return 1, _session_line("session-x"), f"STREAM_CLOSED: stream ended before message_stop {secret}"
+
+    monkeypatch.setattr(adapter, "_invoke_cli", fake_invoke)
+    with pytest.raises(AdapterError) as ei:
+        asyncio.run(adapter.dispatch(make_ctx(tmp_path, timeout=10.0)))
+    assert len(calls) == 2
+    msg = str(ei.value)
+    assert secret not in msg and "sk-" not in msg

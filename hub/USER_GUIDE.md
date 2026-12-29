@@ -2,7 +2,7 @@
 
 **[中文](./USER_GUIDE.md) | [English](./USER_GUIDE.en.md)**
 
-> **适用版本**：v0.5 主线（对应后端 `v1.1.0` / 接口契约 [`hub/API_CONTRACT.md v1.9`](./API_CONTRACT.md)）  
+> **适用版本**：v0.5.1 主线（对应后端 `v1.1.0` / 接口契约 [`hub/API_CONTRACT.md v1.9`](./API_CONTRACT.md)）  
 > **涵盖特性**：全自动双 AI + 自由聊天室 + 富文本聊天气泡与只读文件预览 + 极简编辑框与原生引用抽屉 + 房间级持久会话 + 多阶段与串并自动循环 + 权限三档 + 显式删房与归档管理 + 方案 B 配置路径统一 + ⚙️ 设置中心（Token/身份切换/外观/存储位置）+ 中英双语文档 + 灵魂记忆直连  
 > **平台位置**：`<project-root>\hub\`  
 > **一句话理解**：这是一个只运行在你自己电脑上的「三人专属微信群」——你（👑主人）发一个任务、设好最多聊几轮，🐱小七（走你的 Antigravity Google AI Pro 订阅）和 🐋小雨（走你的 `DEEPSEEK_API_KEY`）就会自动交替讨论、互相复核、达成一致后自动双签结案并向你汇报！
@@ -22,7 +22,7 @@ powershell -ExecutionPolicy Bypass -File .\hub\start_hub.ps1
 - **后端接口**：`http://127.0.0.1:8765`
 - **引擎就绪**：`xiaoqi_q1_ready=True  xiaoyu_headless_ready=True`
 
-> **可选排查参数**：加 `-CheckOnly` 可只检查 Python/npm/配置与端口占用而不启动服务。  
+> **可选排查参数**：加 `-CheckOnly` 可只检查 Python/npm/配置、端口占用，并打印**只读环境诊断**（仅显示关键变量的存在性、有效长度、来源及是否检测到宿主沙箱变量，**绝不输出值**），不启动任何服务。  
 > **怎么关闭？** 回到这个黑色 PowerShell 窗口，按 **`Ctrl + C`**，前后端就会一起干干净净关掉（不要直接点右上角叉叉，以免后台残留进程）。
 
 ---
@@ -184,6 +184,24 @@ powershell -ExecutionPolicy Bypass -File .\hub\start_hub.ps1
      ```
   5. **端到端复测**：将房间切回 **`workspace_rw`** 后，让小雨运行一次 PowerShell 脚本验证输出正常且不再报 `Win32 5`。
 - **替代方案（不想改 ACL）**：在 **⚙️ 设置 → 存储位置** 中将 `CORAL_HUB_ROOMS_DIR` 改到用户主目录下天生带 `FullControl` 的目录（如 `%USERPROFILE%\CoralRooms`），手动迁移已有 `rooms\` 后重启 `start_hub.ps1` 即可。
+
+### 第三方 CLI 适配与宿主沙箱兼容性排查（v0.5.1）
+
+1. **宿主安全删除守卫触发 `SystemExit(1)`（如从 WorkBuddy/CodeBuddy 终端启动 Hub）**
+   - **现象**：消息接口返回 500、`backend.err.log` 出现 `SAFE_DELETE_BULK_CONFIRM_REQUIRED` / `SystemExit: 1`；或 `pytest` 所有用例通过但进程退出码为 1。
+   - **根因**：托管终端可能注入 `PYTHONPATH` 下的 `sandbox-center-runtime-kit\shim`（`sitecustomize.py`）与 `CODEBUDDY_SAFE_DELETE_*` 等守卫变量，累计删除满 50 次即直接抛 `SystemExit(1)`。
+   - **v0.5.1 双层防御**：`start_hub.ps1` 启动前剔除该 shim 并清理 `CODEBUDDY_SAFE_DELETE_*`、`CODEBUDDY_TOOL_CALL_ID`、`CODEBUDDY_CONVERSATION_*`、`CODEBUDDY_ROOT_REQUEST_ID`、`GENIE_TRASH_DIR`；后端 `config.py`/`main.py`/`headless.py` 再次调用 `scrub_sandbox_runtime_env()` 关闭已加载 shim 并防止污染子进程；`context_cache.py` 全部 5 处删除/清理点捕获 `SystemExit` 保持 fail-open（不阻塞消息主链路）。
+   - **备注**：若在托管终端里直接跑 `pytest` 遇到退出码 1，请先核对是否是用例失败还是退出清理阶段被宿主安全删除守卫拦截。
+2. **PowerShell `Start-Process` 报 `Item has already been added`**
+   - **原因**：从类 POSIX shell 或托管会话继承了大小写重复的代理环境变量（如同时存在 `HTTPS_PROXY` 与 `https_proxy`）。
+   - **处理**：`start_hub.ps1` 会在启动前对 `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` / `NO_PROXY` 做大小写规整去重（仅记录变量名，不输出代理值）。
+3. **DSH 上游 `STREAM_CLOSED`（SSE 流未收到 `message_stop`）**
+   - **处理**：`headless.py` 新增收紧版单次有界重试（仅精确匹配 `STREAM_CLOSED` / `stream ended before message_stop` / 结构化 `TRANSPORT` 错误码、无有效 `final.text`、保留原 `session_id`、等待 2s 前校验剩余 `deadline`，并在 `backend_note` 标注 `transient_stream_retry=true`）。
+   - **诚实限制**：若断流前该回合已执行有副作用的工具调用，同会话重发仍存在重复执行风险；根治仍需 DSH 上游将 `STREAM_CLOSED` 纳入 `deepseek-official` 重试策略。
+4. **`ownership_manifest.json` 行为说明**
+   - 协议门禁仅在工作区**已存在** `ownership_manifest.json` 时执行 fail-closed 校验；**平台目前不会在双签开窗时自动生成该文件**。未生成时，并行窗口以双签约定与任务卡分工为单写者边界（提示词已改为条件式表述）。
+5. **第三方 CLI 环境变量诊断**
+   - 适配其他 CLI 时若遇认证失败，可先运行 `start_hub.ps1 -CheckOnly` 核对关键变量的存在性/长度/来源，排查是否出现「只注入 `BASE_URL` 却缺失 `API_KEY`」等情况；**切勿在群聊或日志里打印凭证原文**。
 
 ---
 
