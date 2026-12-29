@@ -3,7 +3,23 @@
 [中文](./CHANGELOG.md) | [English](./CHANGELOG.en.md)
 
 > This repository follows semantic-versioning-style release notes; the internal API contract version (`hub/API_CONTRACT.md`) is versioned independently.  
-> This file corresponds to the **sanitized public edition**: local paths, personal data, and internal document references have been removed; functionality matches v0.4.0.
+> This file corresponds to the **sanitized public edition**: local paths, personal data, and internal document references have been removed; functionality matches v0.5.0.
+
+## [v0.5.0] - 2026-12-29
+
+### Added
+- **Native file/folder picker (API contract v1.9, `owner` only)**: added `POST /api/dialogs/pick-paths` (`backend/native_picker.py` uses a dedicated short-lived child process running `tkinter.filedialog`; `files` multi-select / `folder` single-select; validated absolute paths; `CREATE_NO_WINDOW`, ASCII-safe JSON, 180s timeout, concurrency lock `409 PICKER_BUSY`); API contract upgraded to v1.9 with 31 HTTP + 1 WS = 32 routes.
+- **Composer `+` drawer and reference chips**: circular `+` button at the top-left of the message editor opens a frosted-glass drawer (only "Reference Files" / "Reference Folder", invoking native Windows Explorer); selected paths render as removable chips, with file chips opening read-only preview and folder chips copying the path.
+- **All-mode read-only preview relaxation (v1.8 addendum)**: `read_only` / `workspace_rw` / `full_rw` all allow read-only preview of non-sensitive text and raster images across the room `workspace`, `hub` source tree, `project` root, and arbitrary `local` folders/drives (`root_kind` extended with `project` / `local`); sensitive files, databases, diaries, and runtime directories remain hard-blocked with 403; frontend badges add "Project docs" and "Local file".
+- **Windows non-system-drive workspace ACL troubleshooting docs**: bilingual README / USER_GUIDE now cover `SetNamedSecurityInfoW failed (Win32 5)` / `WRITE_OWNER` (root-cause fix granting the current user inheritable FullControl on `rooms/` plus rollback commands, or migrating `CORAL_HUB_ROOMS_DIR` via Settings).
+
+### Changed
+- **Minimal message composer**: removed the redundant "Send as 👑 Owner" label and the manual `refs` input / `draftRefs` comma-splitting logic (references now come solely from `+` drawer chips, so paths containing commas are no longer split); `reply_to` appears only for `approved_done` / `approve_parallel` or when a value exists (auto-fill preserved); message `kind` collapsed into a `Tag` icon menu.
+- Sidebar version label and guide/frontend-doc applicable versions updated to `v0.5`; bilingual README / USER_GUIDE / frontend README / API contract synchronized to v1.9.
+- Sanitized public edition synchronized with v0.5.0 features, tests, and bilingual docs while continuing to remove local paths, personal data, and internal document references.
+
+### Verification
+- Full backend `pytest backend/tests xiaoqi_adapter/tests -q`: **186 passed, 1 skipped**; frontend `node --test` 12 pass and `npm run build` passed; native-picker tests mock the subprocess boundary and never open a real GUI.
 
 ## [v0.4.0] - 2026-12-28
 

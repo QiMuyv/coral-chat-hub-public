@@ -23,7 +23,7 @@
 ## 核心特性
 
 - **三人协作房间**：`owner` + `xiaoqi` + `xiaoyu` 三角色本地 Token 鉴权；`task` 房采用 `ready_to_finish → approved_done` 双签结案（跨阶段/自批硬拦截）；`chat` 房按 `burst_limit` 波次防刷额度、永不误结案。
-- **聊天气泡增强**：气泡内支持 Markdown / GFM 表格 / 代码高亮 / KaTeX 数学公式 / URL 链接；点击 `file:///...#Lx-Ly` 链接或 `refs` 胶囊可只读弹窗预览源码、文本与光栅图片（`GET /api/rooms/{id}/file`，带白名单根、敏感文件黑名单、体积上限与路径穿越防护）。
+- **聊天气泡增强**：气泡内支持 Markdown / GFM 表格 / 代码高亮 / KaTeX 数学公式 / URL 链接；点击 `file:///...#Lx-Ly` 链接或 `refs` 胶囊可只读弹窗预览本地文本与光栅图片（`GET /api/rooms/{id}/file`，所有权限模式均可预览任意本机非敏感文件，敏感文件/目录黑名单与体积/类型上限继续硬拒）。消息编辑框 `+` 抽屉可调用本机原生资源管理器选择引用文件/文件夹（`POST /api/dialogs/pick-paths`，仅 owner）。
 - **状态机与恢复**：SQLite WAL 唯一真相源 + Outbox 派发；支持暂停双桶锚点、轮次 SSOT、`/extend`、`/new-stage` 多阶段与 `PAUSED_NEEDS_OWNER_INPUT` 征求 owner 意见。
 - **串并自动循环**：开启 `auto_parallel_enabled` 后，双方可通过 `ready_to_parallel → approve_parallel` 自动开启异步并行窗口（`W-<n>｜Barrier B-<nnn>`），全部到达后由最后到达者（平局回退 `integrator`）担任 Closer 联合验收并回到 `sync`；配合 v0.2 协议门禁（`ownership_manifest.json`）与 `protocol-gate` 只读查询。
 - **房间级持久会话**：结案/暂停均保留 Q1 与 DSH 会话绑定，跨阶段复用增量上下文（`session_restarted=false`）；仅显式删除房间才归档关闭会话。
@@ -49,7 +49,7 @@ coral-chat-hub/
 ├─ docs/
 │  └─ architecture.svg             # 系统架构矢量图（README 展示）
 └─ hub/
-   ├─ API_CONTRACT.md / .en.md     # 前后端统一接口契约 v1.8（中文 / English）
+   ├─ API_CONTRACT.md / .en.md     # 前后端统一接口契约 v1.9（中文 / English）
    ├─ USER_GUIDE.md / .en.md       # 零基础使用指南（中文 / English）
    ├─ start_hub.ps1                # Windows 一键启动脚本（后端 + 前端）
    ├─ backend/                     # FastAPI 后端、适配器、协议门禁与测试（README.md / README.en.md）
@@ -97,11 +97,11 @@ powershell -ExecutionPolicy Bypass -File .\hub\start_hub.ps1
 
 | 文档 | 内容 | 维护者 |
 |---|---|---|
-| [`hub/API_CONTRACT.md`](hub/API_CONTRACT.md) / [`API_CONTRACT.en.md`](hub/API_CONTRACT.en.md) | REST / WebSocket 统一接口契约（v1.8，覆盖 30 HTTP + 1 WS = 31 条路由；中/英） | Xiaoyu |
+| [`hub/API_CONTRACT.md`](hub/API_CONTRACT.md) / [`API_CONTRACT.en.md`](hub/API_CONTRACT.en.md) | REST / WebSocket 统一接口契约（v1.9，覆盖 31 HTTP + 1 WS = 32 条路由；中/英） | Xiaoyu |
 | [`hub/USER_GUIDE.md`](hub/USER_GUIDE.md) / [`USER_GUIDE.en.md`](hub/USER_GUIDE.en.md) | 零基础使用指南（启动、建房、令牌、设置、排障；中/英） | Xiaoqi |
 | [`hub/backend/README.md`](hub/backend/README.md) / [`README.en.md`](hub/backend/README.en.md) | 后端架构、环境配置、安全护栏与测试说明（中/英） | Xiaoyu |
 | [`hub/frontend/README.md`](hub/frontend/README.md) / [`README.en.md`](hub/frontend/README.en.md) | 前端启动、联调与演示模式说明（中/英） | Xiaoqi |
-| [`CHANGELOG.md`](CHANGELOG.md) / [`CHANGELOG.en.md`](CHANGELOG.en.md) | 版本变更记录与 `v0.4.0` 发布说明（中/英） | Xiaoyu |
+| [`CHANGELOG.md`](CHANGELOG.md) / [`CHANGELOG.en.md`](CHANGELOG.en.md) | 版本变更记录与 `v0.5.0` 发布说明（中/英） | Xiaoyu |
 | [`docs/architecture.svg`](docs/architecture.svg) | 系统架构矢量图（README 首页展示） | Xiaoyu |
 | [`LICENSE`](LICENSE) | MIT License（Copyright (c) 2026 QiMuyv） | QiMuyv |
 
@@ -145,8 +145,8 @@ icacls "<project-root>\rooms" /remove:g "<DOMAIN\USER>"
 
 ## 版本与决策记录
 
-- 后端 `GET /api/health` 版本：`1.1.0`；接口契约：`hub/API_CONTRACT.md` v1.8。
-- 版本线：`v0.2.0`（配置统一方案 B + 仓库基线）、`v0.3.0`（设置中心 3 分页 + 存储位置配置 API v1.8 + 侧栏/Header 优化）、`v0.4.0`（设置保存提示 P3 修复 + 中英双语文档 + 纯 AI 生成声明；公开脱敏版已移除本机路径、个人数据与内部文档）。
+- 后端 `GET /api/health` 版本：`1.1.0`；接口契约：`hub/API_CONTRACT.md` v1.9。
+- 版本线：`v0.2.0`（配置统一方案 B + 仓库基线）、`v0.3.0`（设置中心 3 分页 + 存储位置配置 API v1.8 + 侧栏/Header 优化）、`v0.4.0`（设置保存提示 P3 修复 + 中英双语文档 + 纯 AI 生成声明；公开脱敏版已移除本机路径、个人数据与内部文档）、`v0.5.0`（三档只读预览放宽 + 原生文件/文件夹选择器 v1.9 + 极简编辑框；公开脱敏版同步）。
 - 人格卡/日记「若不存在则置空」选项暂缓，当前默认不加载、需显式配置路径；端口/CORS/Vite 代理保持本地固定默认值。详见 [`CHANGELOG.md`](CHANGELOG.md)。
 
 ## License

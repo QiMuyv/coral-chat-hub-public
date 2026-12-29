@@ -3,8 +3,8 @@
 **[中文](./README.md) | [English](./README.en.md)**
 
 > **Component**: Frontend SPA (React 18 + Vite 6)  
-> **Line**: v0.4  
-> **API Contract**: Aligned with [`hub/API_CONTRACT.en.md`](../API_CONTRACT.en.md) (**v1.8**)  
+> **Line**: v0.5  
+> **API Contract**: Aligned with [`hub/API_CONTRACT.en.md`](../API_CONTRACT.en.md) (**v1.9**)  
 > **Default URL**: `http://127.0.0.1:5173` (loopback only, proxies backend `http://127.0.0.1:8765`)  
 > **Stack**: React 18 + Vite 6 + Lucide React + `react-markdown` / `remark-gfm` / `remark-math` / `rehype-katex` / `rehype-highlight`
 
@@ -13,6 +13,7 @@
 - **Real-time 3-role collaboration room**: Live WebSocket with graceful offline/HTTP indicator, task vs. free-chat room modes, turn progress, mid-flight interrupt/steering, pause/stop, and dual sign-off summary cards.
 - **Rich Markdown chat bubbles (`MarkdownBubble`)**: GFM tables, task lists, line breaks, syntax highlighting, GitHub Alerts (`NOTE/TIP/IMPORTANT/WARNING/CAUTION`), and KaTeX math (`$...$` / `$$...$$` with inline-dollar guards).
 - **Read-only file preview modal (`FilePreviewModal`)**: Clicking `file://` links or `refs` chips queries `GET /api/rooms/{id}/file` (`Authorization: Bearer` only; UTF-8 text & validated raster images, fail-closed).
+- **Compact composer & native reference drawer (v0.5)**: Circular **`+`** button opens a frosted drawer (`Reference Files` multi-select / `Reference Folder` single-select) backed by owner-only `POST /api/dialogs/pick-paths` to invoke native Windows Explorer and attach removable path chips (click file chips to preview, folder chips to copy path); message `kind` collapses into a compact `Tag` icon menu; the redundant "Send as ..." label and manual `refs` input are removed, and `reply_to` is shown only for dual-sign kinds or when a value exists.
 - **Multi-stage & auto-parallel loop**: Supports `✨ 开启新阶段` (new stage), `⚡ 自动并行` toggle, `🔁 强切串行` (force back to `SYNC`), and `🛡️ 门禁体检` (read-only protocol & SHA-256 `ref_hashes` check).
 - **3-tier permissions & Archive Manager**: Supports `read_only` / `workspace_rw` / `full_rw` (secondary confirmation required), explicit room deletion, archive browsing, moving retained workspaces to the archive box, and two-step permanent deletion.
 - **Settings Center (⚙️ 3-tab dialog · v0.3/v0.4)**:

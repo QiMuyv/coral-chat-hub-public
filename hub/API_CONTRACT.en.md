@@ -2,7 +2,8 @@
 
 [中文](./API_CONTRACT.md) | [English](./API_CONTRACT.en.md)
 
-> **Version**: v1.8 (v1.7 base + Settings-center storage path configuration `GET/PUT /api/config/paths`; 100% backward compatible with v1.0–v1.7) | 2026-12-28  
+> **Version**: v1.9 (v1.8 base + message composer local path picker `POST /api/dialogs/pick-paths`; 100% backward compatible with v1.0–v1.8) | 2026-12-29  
+> **v1.9 contents**: adds owner-only `POST /api/dialogs/pick-paths`: a dedicated short-lived child process opens the native file/folder dialog (`tkinter.filedialog`), supporting `files` multi-select and `folder` single-select and returning validated absolute paths; `CREATE_NO_WINDOW`, ASCII-safe JSON, 180s timeout, and concurrency lock `409 PICKER_BUSY` (see §9).  
 > **v1.8 addendum (read-only preview relaxation)**: all rooms may preview project-root files (`root_kind="project"`) and any readable local file on any folder/drive (`root_kind="local"`) read-only; sensitive-file/secret/database/diary/data-dir and runtime-dir blacklists remain enforced (see §5.5)  
 > **v1.8 contents**: adds owner-only `GET /api/config/paths` and `PUT /api/config/paths`: six-path allow-list, source tracking (`env` / `config_file` / `default`), `locked_by_env` rejection, `confirm` gate, no-op when unchanged, `pending_restart`, running-room warnings; targeted atomic writes to the local `.env`, no hot switching, no automatic migration, `CORAL_HUB_DIR` not editable (see §8).  
 > **v1.7 contents**: `GET /api/health` adds read-only public `paths` (`project_root` / `hub_root` / `data_dir` / `tasks_dir` / `rooms_dir` / `archive_root`) so the frontend can drop hardcoded local drive paths; additive fields only, existing fields and auth unchanged.  
@@ -120,6 +121,7 @@
 | `GET` | `/api/health` | none | - | Service status, available adapters, and read-only public `paths` (six fields, see §1) |
 | `GET` | `/api/config/paths` | `owner` only | - | Read-only storage config state (`items` / `config_file` / `config_files` / `restart_required` / `running_rooms` / `warnings`, see §8.2) |
 | `PUT` | `/api/config/paths` | `owner` only | `{"set": {<field>: "<absolute path>"}, "reset": ["<field>"], "confirm": bool}` (allow-list and semantics in §8.3) | Targeted write to local config file, no hot switch; `{ok, saved_fields, reset_fields, config_file, restart_required, migrated, warnings, items}` |
+| `POST` | `/api/dialogs/pick-paths` | `owner` only | `{"mode": "files"\|"folder", "initial_dir": string\|null}` (see §9) | Opens the native file/folder dialog; `{"ok": true, "cancelled": bool, "paths": ["<absolute path>", ...]}` (cancel also returns 200) |
 | `GET` | `/api/me` | any valid token | - | `{"role": "owner\|xiaoqi\|xiaoyu"}` |
 | `GET` | `/api/rooms` | any valid token | - | `{"rooms": [Room, ...]}` (sorted by `updated_at` desc) |
 | `POST` | `/api/rooms` | `owner` only | `title`, `initial_prompt`, `room_type="task\|chat"`, `burst_limit=2` (`1..6`), `stop_criteria=""`, `max_turns=6` (`0` for `chat` rooms), `task_mode="discuss\|code"`, `permission_mode?="read_only\|workspace_rw\|full_rw"`, `confirm_full_rw=false`, `turn_timeout_sec?`, `starter="xiaoyu"`, `write_scope=[]`, `adapter_xiaoqi="antigravity_q1\|manual\|mock"`, `adapter_xiaoyu="headless\|mock\|manual"`, `auto_start=false`, `refs=[]`, `mentions=[]` | `{"room": Room, "initial_message": Message}` (initial status `DRAFT`; starts immediately when `auto_start=true`) |
@@ -344,9 +346,9 @@ So both `AntigravityQ1Adapter` (Xiaoqi) and `HeadlessCliAdapter` (Xiaoyu) can au
 - `collab_mode_changed`: `{"event":"collab_mode_changed","room_id":"...","collab_mode":"sync|async_window","window_id":string|null,"barrier_id":string|null,"closer":string|null,"cancelled_dispatches":int,"room":Room}` (broadcast after mode switches, manual window opening, and automatic window opening; included in §4).
 - `room_deleted`: `{"event":"room_deleted","room_id":"..."}` (broadcast after the DB delete commits).
 
-### 7.4 Route completeness check (v1.8: 30 HTTP + 1 WebSocket = 31)
+### 7.4 Route completeness check (v1.9: 31 HTTP + 1 WebSocket = 32)
 
-This contract covers all 31 routes currently registered in `backend/main.py`: 24 HTTP routes in §3 (including `/collab-mode`, `/auto-parallel`, `/protocol-gate`, and the v1.8 `/config/paths` GET/PUT), 2 Q1 bridge HTTP routes in §5.1, 4 approval/write-scope HTTP routes in §5.3, and 1 WebSocket route in §4.
+This contract covers all 32 routes currently registered in `backend/main.py`: 25 HTTP routes in §3 (including `/collab-mode`, `/auto-parallel`, `/protocol-gate`, v1.8 `/config/paths` GET/PUT, and v1.9 `/dialogs/pick-paths`), 2 Q1 bridge HTTP routes in §5.1, 4 approval/write-scope HTTP routes in §5.3, and 1 WebSocket route in §4.
 
 ---
 
@@ -424,3 +426,39 @@ This contract covers all 31 routes currently registered in `backend/main.py`: 24
 }
 ```
 - Persistence strategy: targeted writes to the local config file only (only lines/value-lines for allow-listed keys; comments, BOM, CRLF/LF, `KEY：` newline format, `CORAL_DSH_COMMAND` JSON lines, and other untouched lines are preserved byte-for-byte; same-directory temp file → `fsync` → parse verification → `os.replace`; `reset` removes the key from all candidate files); **never hot-switches** the running `Settings` / SQLite WAL; `migrated` is always `false`; when `running_rooms > 0` saving is allowed with warnings (frontend requires explicit confirmation); takes effect after restarting `start_hub.ps1`; zero secrets in API responses/logs.
+
+---
+
+## 9. Message Composer Local Path Picker (v1.9, `owner` only)
+
+> Implementation: `backend/native_picker.py` (dedicated short-lived child process running `tkinter.filedialog`) and `POST /api/dialogs/pick-paths` in `backend/main.py`. Used by the composer `+` drawer's "Reference files / Reference folder" actions; only returns local absolute paths and never reads file contents.
+
+### 9.1 Endpoint and auth
+
+- `POST /api/dialogs/pick-paths`, `owner` only (missing/invalid token `401`, non-owner `403`).
+- Request body (unknown fields rejected, `422`):
+```json
+{"mode": "files", "initial_dir": "D:\\CoralChatHub\\rooms\\R-20261228-01\\workspace"}
+```
+  - `mode`: `"files"` (multi-select files) or `"folder"` (single-select folder);
+  - `initial_dir`: optional; `null` or an existing absolute local directory path; relative paths, UNC/device paths, control chars/NUL, overly long paths, missing paths or non-directories return `422`; empty/whitespace string is treated as omitted.
+- Success response (cancelled also returns `200`):
+```json
+{"ok": true, "cancelled": false, "paths": ["D:\\CoralChatHub\\README.md", "D:\\CoralChatHub\\CHANGELOG.md"]}
+```
+  - `paths` are `Path.resolve()`-normalized absolute paths (deduplicated, order preserved); `files` mode yields existing files only, `folder` mode yields one existing directory; cancelled returns `cancelled=true, paths=[]`.
+
+### 9.2 Error codes
+
+- `409 PICKER_BUSY`: another picker dialog is already open (one dialog per process; non-blocking lock);
+- `503 PICKER_UNAVAILABLE`: tkinter/child process unavailable, child exited non-zero, or invalid data/missing path returned;
+- `504 PICKER_TIMEOUT`: dialog did not respond within `180s`; child process tree is force-killed;
+- `422`: invalid `mode`, unknown fields, or invalid `initial_dir`.
+
+### 9.3 Implementation and security notes
+
+- The child uses the current venv's `sys.executable -c` to run a pure-ASCII script (venv bundles `tkinter 8.6`; no new dependency) — **never calls `Tk()` inside a uvicorn thread**;
+- Windows uses `CREATE_NO_WINDOW` to avoid a console flash; `root.withdraw()` + `-topmost` keeps the dialog on top;
+- parent/child JSON over stdin/stdout uses `ensure_ascii=True` in both directions so Chinese paths/titles never depend on the Windows console code page;
+- timeout uses `process_utils.kill_process_tree`; the concurrency lock is released in `finally`;
+- the endpoint never reads file contents or writes to disk; returned paths are only for `refs`; pytest mocks the subprocess boundary and never opens a real GUI.

@@ -3,8 +3,8 @@
 [中文](./README.md) | [English](./README.en.md)
 
 > Owner: Xiaoyu (DeepSeek Harness adapter) | Reviewer / Frontend: Xiaoqi (Antigravity & frontend)  
-> API contract: [`hub/API_CONTRACT.md`](../API_CONTRACT.en.md) (v1.8, backward compatible with v1.0–v1.7; v1.6 completed parallel/gate contracts, v1.7 added `/api/health.paths`, v1.8 added owner-only storage path configuration `GET/PUT /api/config/paths`)  
-> Status: Phase 1–3.3 core capabilities are all implemented (dual-sign state machine, free chat rooms, scoped write permissions, Q1 reconnect self-healing, room-scoped persistent sessions, sync/parallel loop + protocol gate, rich chat bubbles and read-only file preview); Plan B config unification and the v0.3 storage-path configuration API are implemented: in-config `CORAL_HUB_DIR` redirection, read-only `/api/health.paths`, `start_hub.ps1` three `.env` candidates + `CORAL_HUB_DATA_DIR` parsing, full `.env.example` template, owner-only 6-path read/write with targeted atomic rewrite; see §5 for tests.
+> API contract: [`hub/API_CONTRACT.md`](../API_CONTRACT.en.md) (v1.9, backward compatible with v1.0–v1.8; v1.6 completed parallel/gate contracts, v1.7 added `/api/health.paths`, v1.8 added owner-only storage path configuration `GET/PUT /api/config/paths`, v1.9 added owner-only native file/folder picker `POST /api/dialogs/pick-paths`)  
+> Status: Phase 1–3.3 core capabilities are all implemented (dual-sign state machine, free chat rooms, scoped write permissions, Q1 reconnect self-healing, room-scoped persistent sessions, sync/parallel loop + protocol gate, rich chat bubbles and read-only file preview); Plan B config unification, the v0.3 storage-path configuration API, the v0.4 all-mode read-only preview relaxation and the v1.9 native picker are implemented: in-config `CORAL_HUB_DIR` redirection, read-only `/api/health.paths`, `start_hub.ps1` three `.env` candidates + `CORAL_HUB_DATA_DIR` parsing, full `.env.example` template, owner-only 6-path read/write with targeted atomic rewrite, and `native_picker.py`; see §5 for tests.
 
 A pure-local (`127.0.0.1` only) FastAPI backend: SQLite WAL single source of truth, transactional state machine, Outbox dispatch, `MockAdapter`, `ManualAdapter`, official DSH `HeadlessCliAdapter` (`DEEPSEEK_API_KEY` + `coral-control` structured dual sign-off), Antigravity Q1 `AntigravityQ1Adapter` (hot-refresh Q1 bridge), write-scope approvals, realtime WebSocket broadcast, and one-way Markdown export on completion/pause.
 
@@ -27,6 +27,7 @@ hub/
 │  ├─ events.py                     # in-process WebSocket room broadcast
 │  ├─ reports.py                    # ReportCard + Markdown archive export
 │  ├─ config.py                     # path/secret/timeout parsing + env_sources provenance (default 600s / 1200s)
+│  ├─ native_picker.py              # owner-only native file/folder picker (isolated tkinter child process, v1.9)
 │  ├─ context_cache.py              # room-scoped derived context cache (index.md / chunks / optional mirror)
 │  ├─ file_preview.py               # read-only preview allow-list, blacklist and size/type checks
 │  ├─ protocol_gate.py              # v0.2 protocol gate, schema validation, ownership manifest and STALE detection
@@ -211,6 +212,14 @@ Strictly aligned with [`hub/API_CONTRACT.md`](../API_CONTRACT.en.md):
 - Targeted atomic rewrite: write target is the first existing file among `hub/.env` file → `hub/.env/config.txt` → `hub/backend/.env` (creates `.env/config.txt` if none exists); `reset` removes the key from all candidate files; line-by-line preservation of comments / BOM / CRLF-LF / `KEY：` newline format and `CORAL_DSH_COMMAND` JSON lines, all untouched lines byte-identical; same-directory temp file → `fsync` → parse verification → `os.replace`; never hot-switches the running `Settings` / SQLite WAL, never auto-migrates old data, requires restarting `start_hub.ps1`; when `running_rooms > 0` saving is allowed with warnings.
 - Tests: `backend/tests/test_storage_config.py` uses `tmp_path` fake configs exclusively (never touches real `.env`/data), covering owner auth 401/403, unknown/overlap/confirm 409/422, fullwidth colon + DSH line/BOM/CRLF preservation, cross-file reset, `locked_by_env`, path validation, noop, `pending_restart`, and no hot switch (`/api/health.paths` unchanged before/after).
 
+### 4.6 Native file/folder picker dialog (v1.9, owner only)
+
+- `POST /api/dialogs/pick-paths`: `{"mode": "files"|"folder", "initial_dir": string|null}` → `{"ok": true, "cancelled": bool, "paths": ["<absolute path>", ...]}`; owner only (missing/invalid token 401, non-owner 403); unknown fields/mode/invalid `initial_dir` 422; `files` multi-select, `folder` single-select; cancelled still returns 200; returned paths are `resolve(strict=True)`-validated and deduplicated (files must be files, folder must be a directory).
+- `initial_dir` is optional; when non-empty it must be an existing absolute local directory path; relative/UNC/device/control chars/NUL/too long/file/missing paths are rejected; empty/whitespace is treated as omitted.
+- The native dialog is opened by `native_picker.py` in a dedicated short-lived child process running `tkinter.filedialog` (**never call `Tk()` inside a uvicorn thread**); Windows uses `CREATE_NO_WINDOW`, `root.withdraw()` + `-topmost`; parent/child stdin/stdout JSON uses `ensure_ascii=True` pure ASCII to avoid console code-page issues for Chinese paths.
+- Concurrency lock `threading.Lock(blocking=False)` allows one dialog at a time (busy returns `409 PICKER_BUSY`, released in `finally`); child timeout `180s` force-kills the process tree via `process_utils.kill_process_tree` and returns `504 PICKER_TIMEOUT`; spawn failure/non-zero exit/bad JSON/missing paths return `503 PICKER_UNAVAILABLE`.
+- Returns only paths selected via the OS dialog; never reads file contents or writes disk; `backend/tests/test_native_picker.py` mocks the runner and `asyncio.create_subprocess_exec`, so **pytest never opens a real GUI**.
+
 ---
 
 ## 5. Automated Tests & Smoke
@@ -230,7 +239,10 @@ Coverage:
 - **Protocol gate & parallel**: schema/STALE/ownership validation, sync/async dual slots, automatic parallel open/Closer arrival/gate downgrade;
 - **Persistent sessions & self-healing**: Q1/DSH session binding across stages, 30s failure report de-dup, health discovery redaction and port-drift self-healing;
 - **File preview**: allow-listed roots, sensitive-file blacklist, symlink/junction, size/type checks, line anchors;
-- **Settings & storage paths**: owner-only auth, source/locked/pending, fullwidth colon + DSH JSON line/BOM/CRLF preservation, cross-file reset, noop/confirm, path validation, no hot switch.
+- **Settings & storage paths**: owner-only auth, source/locked/pending, fullwidth colon + DSH JSON line/BOM/CRLF preservation, cross-file reset, noop/confirm, path validation, no hot switch;
+- **Native path picker (v1.9)**: owner-only auth 401/403, mode/unknown fields/`initial_dir` 422, files/folder/cancel/Chinese paths, busy lock 409 and release, bad result/child failure 503, timeout 504 process-tree kill (all mocked; never opens a real GUI).
+
+Full result: **186 passed, 1 skipped** (including 10 native-picker tests, all mocking the subprocess boundary and never opening a real dialog).
 
 Real uvicorn + WebSocket smoke:
 

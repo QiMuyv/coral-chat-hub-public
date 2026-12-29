@@ -3,8 +3,8 @@
 [中文](./README.md) | [English](./README.en.md)
 
 > Owner：Xiaoyu（DeepSeek Harness adapter）｜Reviewer / 前端：Xiaoqi（Antigravity & frontend）  
-> 接口契约：[`hub/API_CONTRACT.md`](../API_CONTRACT.md)（v1.8，向后兼容 v1.0–v1.7；v1.6 补全并行/门禁契约，v1.7 新增 `/api/health.paths`，v1.8 新增仅 owner 的存储位置配置 `GET/PUT /api/config/paths`）  
-> 状态：Phase 1–3.3 核心能力均已落地（双签状态机、自由聊天室、受控写权限、Q1 断线自愈、房间级持久会话、串并自动循环 + 协议门禁、聊天气泡与只读文件预览）；方案 B 配置统一与 v0.3 存储位置配置 API 均已落盘：`CORAL_HUB_DIR` 配置内重定向生效、`/api/health.paths` 只读路径下发、`start_hub.ps1` 三处 `.env` 候选 + `CORAL_HUB_DATA_DIR` 解析、`.env.example` 全变量模板、owner-only 6 项存储路径读写与定向原子回写；测试见 §5。
+> 接口契约：[`hub/API_CONTRACT.md`](../API_CONTRACT.md)（v1.9，向后兼容 v1.0–v1.8；v1.6 补全并行/门禁契约，v1.7 新增 `/api/health.paths`，v1.8 新增仅 owner 的存储位置配置 `GET/PUT /api/config/paths`，v1.9 新增仅 owner 的原生文件/文件夹选择端点 `POST /api/dialogs/pick-paths`）  
+> 状态：Phase 1–3.3 核心能力均已落地（双签状态机、自由聊天室、受控写权限、Q1 断线自愈、房间级持久会话、串并自动循环 + 协议门禁、聊天气泡与只读文件预览）；方案 B 配置统一、v0.3 存储位置配置 API、v0.4 三档只读预览放宽与 v1.9 原生路径选择均已落盘：`CORAL_HUB_DIR` 配置内重定向生效、`/api/health.paths` 只读路径下发、`start_hub.ps1` 三处 `.env` 候选 + `CORAL_HUB_DATA_DIR` 解析、`.env.example` 全变量模板、owner-only 6 项存储路径读写与定向原子回写及 `native_picker.py` 原生对话框；测试见 §5。
 
 纯本地（仅 `127.0.0.1`）的 FastAPI 后端：SQLite WAL 唯一真相源、事务化状态机、Outbox 派发、`MockAdapter`、`ManualAdapter`、官方 DSH `HeadlessCliAdapter`（`DEEPSEEK_API_KEY` + `coral-control` 结构化双签）、Antigravity Q1 `AntigravityQ1Adapter`（Q1 桥接热更新）、写范围审批记录、WebSocket 实时广播、结案/暂停 Markdown 单向归档。
 
@@ -27,6 +27,7 @@ hub/
 │  ├─ events.py                     # 进程内 WebSocket 房间广播
 │  ├─ reports.py                    # ReportCard + Markdown 归档导出
 │  ├─ config.py                     # 路径/密钥/超时解析 + env_sources 来源追踪（默认 600s / 1200s）
+│  ├─ native_picker.py              # owner-only 原生文件/文件夹选择对话框（独立子进程 tkinter，v1.9）
 │  ├─ context_cache.py              # 房间级派生上下文缓存（index.md / chunks / 可选镜像）
 │  ├─ file_preview.py               # 只读文件预览白名单、黑名单与体积/类型校验
 │  ├─ protocol_gate.py              # v0.2 协议门禁、schema 校验、所有权清单与 STALE 检测
@@ -211,6 +212,14 @@ cd hub
 - 定向原子回写：写入目标按 `hub/.env` 文件 → `hub/.env/config.txt` → `hub/backend/.env` 取首个已存在文件（都不存在则创建 `.env/config.txt`）；`reset` 跨所有候选文件移除该键；逐行保留注释 / BOM / CRLF-LF / `KEY：` 换行格式与 `CORAL_DSH_COMMAND` JSON 行，其余未改动行字节级不变；同目录临时文件 → `fsync` → 解析复核 → `os.replace` 原子替换；绝不热切当前 `Settings` / SQLite WAL，不自动迁移旧数据，需重启 `start_hub.ps1` 生效；`running_rooms > 0` 时可保存但返回警告。
 - 测试：`backend/tests/test_storage_config.py` 全程 `tmp_path` 伪造配置（绝不读写真实 `.env`/data），覆盖 owner 鉴权 401/403、unknown/overlap/confirm 409/422、全角冒号与 DSH 行/BOM/CRLF 保留、跨文件 reset、`locked_by_env`、路径校验、noop、`pending_restart` 与不热切（`/api/health.paths` 前后不变）。
 
+### 4.6 原生文件/文件夹选择对话框（v1.9，仅 owner）
+
+- `POST /api/dialogs/pick-paths`：`{"mode": "files"|"folder", "initial_dir": string|null}` → `{"ok": true, "cancelled": bool, "paths": ["<绝对路径>", ...]}`；仅 `owner`（缺/错 Token 401、非 owner 403）；未知字段/mode/非法 `initial_dir` 422；`files` 多选文件、`folder` 单选目录，取消也返回 200；返回路径经 `resolve(strict=True)` 校验并去重（files 均为文件、folder 为目录）。
+- `initial_dir` 可选；非空时必须为已存在本地目录绝对路径，拒绝相对/UNC/设备/控制字符/NUL/超长/文件/不存在路径；空字符串或纯空白视为省略。
+- 原生对话框由 `native_picker.py` 拉起独立短命子进程调用 `tkinter.filedialog`（**绝不在 uvicorn 线程直接调 `Tk()`**）；Windows 使用 `CREATE_NO_WINDOW`，`root.withdraw()` + `-topmost` 置顶；父子 stdin/stdout JSON 均 `ensure_ascii=True` 纯 ASCII，规避中文路径的控制台代码页问题。
+- 并发锁 `threading.Lock(blocking=False)` 同时仅允许一个对话框（占用返回 `409 PICKER_BUSY`，`finally` 释放）；子进程 `180s` 超时经 `process_utils.kill_process_tree` 强杀并返回 `504 PICKER_TIMEOUT`；启动失败/非零退出/坏 JSON/失效路径返回 `503 PICKER_UNAVAILABLE`。
+- 只返回用户通过系统对话框选择的路径，不读取文件内容、不写盘；测试 `backend/tests/test_native_picker.py` 全部 mock 运行器与 `asyncio.create_subprocess_exec`，**pytest 绝不弹真实 GUI**。
+
 ---
 
 ## 5. 自动化测试与冒烟
@@ -230,7 +239,10 @@ cd hub
 - **协议门禁与并行**：schema/STALE/ownership 校验、sync/async 双槽、自动并行开启/汇合 Closer/门禁降级；
 - **持久会话与自愈**：Q1/DSH 会话绑定跨阶段保留、失败报告 30s 去重、health discovery 脱敏与端口漂移自愈；
 - **文件预览**：白名单根、敏感文件黑名单、symlink/junction、大小与类型校验、行号锚点；
-- **设置与存储位置**：owner-only 鉴权、来源/锁定/待重启、全角冒号与 DSH JSON 行/BOM/CRLF 保留、跨文件 reset、noop/confirm、路径校验、不热切。
+- **设置与存储位置**：owner-only 鉴权、来源/锁定/待重启、全角冒号与 DSH JSON 行/BOM/CRLF 保留、跨文件 reset、noop/confirm、路径校验、不热切；
+- **原生路径选择（v1.9）**：owner-only 鉴权 401/403、mode/未知字段/`initial_dir` 422、files/folder/取消/中文路径、并发锁 409 与锁释放、坏结果/子进程失败 503、超时 504 杀进程树（全部 mock，无真实 GUI）。
+
+全量结果：**186 passed, 1 skipped**（含 10 项原生选择器测试，全部 mock 子进程，不触发真实弹窗）。
 
 真实 uvicorn + WebSocket 冒烟：
 

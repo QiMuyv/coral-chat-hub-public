@@ -11,8 +11,10 @@ import {
   Code2,
   Copy,
   Eye,
+  FilePlus2,
   FileText,
   FolderOpen,
+  FolderPlus,
   HardDrive,
   KeyRound,
   Lock,
@@ -27,6 +29,7 @@ import {
   Settings,
   ShieldAlert,
   Square,
+  Tag,
   Target,
   Trash2,
   Unlock,
@@ -440,9 +443,12 @@ export default function App() {
   const [draftText, setDraftText] = useState('');
   const [draftKind, setDraftKind] = useState('owner_cmd');
   const [draftMentions, setDraftMentions] = useState([]);
-  const [draftRefs, setDraftRefs] = useState('');
+  const [draftRefItems, setDraftRefItems] = useState([]); // [{ path, kind: 'file'|'folder' }]
   const [draftReplyTo, setDraftReplyTo] = useState('');
   const [sending, setSending] = useState(false);
+  const [showAttachDrawer, setShowAttachDrawer] = useState(false);
+  const [showKindDrawer, setShowKindDrawer] = useState(false);
+  const [pickingMode, setPickingMode] = useState(null); // null | 'files' | 'folder'
 
   // Create room modal form (defaults follow Owner seq=7 / seq=13 Option 1 ruling:
   // discuss/chat default read_only; code execution mode defaults workspace_rw)
@@ -467,6 +473,8 @@ export default function App() {
   const chatScrollRef = useRef(null);
   const chatEndRef = useRef(null);
   const permDrawerRef = useRef(null);
+  const attachDrawerRef = useRef(null);
+  const kindDrawerRef = useRef(null);
   const roomGenRef = useRef(0);
   const snapshotLoadedRef = useRef(false);
   const fallbackRequestedRef = useRef(false);
@@ -509,23 +517,35 @@ export default function App() {
     }
   }, [messages]);
 
-  // Collapse report modal, permission drawer & clear gate banner when switching rooms or mode
+  // Collapse report modal, composer drawers & clear gate banner when switching rooms or mode
   useEffect(() => {
     setShowReportModal(false);
     setShowPermDrawer(false);
+    setShowAttachDrawer(false);
+    setShowKindDrawer(false);
     setGateInfo(null);
   }, [activeRoomId, mode]);
 
-  // Close permission drawer on outside click or Escape
+  // Close composer drawers (permission / attach / kind) on outside click or Escape
   useEffect(() => {
-    if (!showPermDrawer) return undefined;
+    if (!showPermDrawer && !showAttachDrawer && !showKindDrawer) return undefined;
     const onPointerDown = (e) => {
-      if (permDrawerRef.current && !permDrawerRef.current.contains(e.target)) {
+      if (showPermDrawer && permDrawerRef.current && !permDrawerRef.current.contains(e.target)) {
         setShowPermDrawer(false);
+      }
+      if (showAttachDrawer && attachDrawerRef.current && !attachDrawerRef.current.contains(e.target)) {
+        setShowAttachDrawer(false);
+      }
+      if (showKindDrawer && kindDrawerRef.current && !kindDrawerRef.current.contains(e.target)) {
+        setShowKindDrawer(false);
       }
     };
     const onKeyDown = (e) => {
-      if (e.key === 'Escape') setShowPermDrawer(false);
+      if (e.key === 'Escape') {
+        setShowPermDrawer(false);
+        setShowAttachDrawer(false);
+        setShowKindDrawer(false);
+      }
     };
     window.addEventListener('mousedown', onPointerDown);
     window.addEventListener('keydown', onKeyDown);
@@ -533,7 +553,7 @@ export default function App() {
       window.removeEventListener('mousedown', onPointerDown);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [showPermDrawer]);
+  }, [showPermDrawer, showAttachDrawer, showKindDrawer]);
 
   // Close report / archive confirm modals on Escape key
   useEffect(() => {
@@ -1616,10 +1636,15 @@ export default function App() {
   const handleSendMessage = async ({ resume = false } = {}) => {
     if (!activeRoom || !draftText.trim() || sending) return;
     setErrorMsg('');
-    const refs = draftRefs
-      .split(/[\n,]/)
-      .map((s) => s.trim())
-      .filter(Boolean);
+    const seenRefKeys = new Set();
+    const refs = [];
+    for (const p of draftRefItems.map((it) => it.path)) {
+      const normKey = p.toLowerCase();
+      if (!seenRefKeys.has(normKey)) {
+        seenRefKeys.add(normKey);
+        refs.push(p);
+      }
+    }
     const text = draftText.trim();
     const mergedMentions = [...draftMentions];
     if (/(?:@小七|@xiaoqi)/i.test(text) && !mergedMentions.includes('xiaoqi')) {
@@ -1690,7 +1715,7 @@ export default function App() {
         });
       }
       setDraftText('');
-      setDraftRefs('');
+      setDraftRefItems([]);
       setDraftReplyTo('');
       return;
     }
@@ -1719,7 +1744,7 @@ export default function App() {
         });
       }
       setDraftText('');
-      setDraftRefs('');
+      setDraftRefItems([]);
       setDraftReplyTo('');
     } catch (err) {
       setErrorMsg(`发送失败: ${err.message}`);
@@ -1732,6 +1757,73 @@ export default function App() {
     setDraftMentions((prev) =>
       prev.includes(target) ? prev.filter((x) => x !== target) : [...prev, target]
     );
+  };
+
+  const canUseNativePicker = mode === 'live' && Boolean(tokens.owner);
+  const handlePickLocalPaths = async (pickMode) => {
+    if (!canUseNativePicker) {
+      showToast(
+        mode === 'demo'
+          ? '演示模式无法打开本机资源管理器'
+          : '请先在右上角 ⚙️ 设置 → Token 登录 中配置 owner Token'
+      );
+      return;
+    }
+    if (pickingMode) return;
+    setShowAttachDrawer(false);
+    setPickingMode(pickMode);
+    setErrorMsg('');
+    try {
+      const res = await CoralAPI.pickLocalPaths(
+        { mode: pickMode, initial_dir: null },
+        tokens.owner
+      );
+      if (res?.cancelled || !Array.isArray(res?.paths) || res.paths.length === 0) {
+        return;
+      }
+      const itemKind = pickMode === 'folder' ? 'folder' : 'file';
+      setDraftRefItems((prev) => {
+        const seen = new Set(prev.map((it) => it.path.toLowerCase()));
+        const next = [...prev];
+        for (const p of res.paths) {
+          const clean = String(p || '').trim();
+          if (clean && !seen.has(clean.toLowerCase())) {
+            seen.add(clean.toLowerCase());
+            next.push({ path: clean, kind: itemKind });
+          }
+        }
+        return next;
+      });
+      showToast(
+        itemKind === 'folder'
+          ? '已添加文件夹引用'
+          : `已添加 ${res.paths.length} 个文件引用`
+      );
+    } catch (err) {
+      const msg = String(err?.message || err);
+      if (msg.includes('PICKER_BUSY') || msg.includes('409')) {
+        showToast('资源管理器选择框已打开，请先完成当前选择');
+      } else {
+        setErrorMsg(`打开资源管理器失败: ${msg}`);
+      }
+    } finally {
+      setPickingMode(null);
+    }
+  };
+
+  const handleClickDraftRefItem = async (item) => {
+    if (item.kind === 'folder') {
+      const ok = await copyText(item.path);
+      showToast(
+        ok ? '已复制文件夹路径（暂不支持目录内容预览）' : '复制失败，请手动复制路径'
+      );
+      return;
+    }
+    setPreviewTarget(parseFileTarget(item.path));
+  };
+
+  const removeDraftRefItem = (targetPath) => {
+    setDraftRefItems((prev) => prev.filter((it) => it.path !== targetPath));
   };
 
   const handleToggleAutoParallel = async () => {
@@ -1911,7 +2003,7 @@ export default function App() {
             </div>
             <div>
               <h1>珊瑚交流群</h1>
-              <small>Coral Chat Hub · v0.4</small>
+              <small>Coral Chat Hub · v0.5</small>
             </div>
           </div>
           <div className="brand-actions">
@@ -2650,25 +2742,131 @@ export default function App() {
                 </div>
               )}
               <div className="composer-tools">
-                <span>以 <strong>{ROLE_META[role].emoji} {ROLE_META[role].label}</strong> 发送：</span>
-                <select
-                  className="select"
-                  value={draftKind}
-                  onChange={(e) => setDraftKind(e.target.value)}
-                >
-                  {MESSAGE_KINDS.map((k) => (
-                    <option key={k.value} value={k.value}>
-                      {k.label}
-                    </option>
-                  ))}
-                </select>
+                {/* "+" Attachment Drawer (Native Windows Explorer File / Folder Picker) */}
+                <div className="attach-drawer-wrap" ref={attachDrawerRef}>
+                  <button
+                    type="button"
+                    className={`attach-plus-btn ${showAttachDrawer ? 'open' : ''}`}
+                    disabled={!canUseNativePicker || Boolean(pickingMode)}
+                    aria-label="添加文件或文件夹引用"
+                    aria-haspopup="menu"
+                    aria-expanded={showAttachDrawer}
+                    title={
+                      pickingMode
+                        ? '正在打开资源管理器，请完成选择…'
+                        : !canUseNativePicker
+                        ? mode === 'demo'
+                          ? '演示模式不支持打开本机资源管理器'
+                          : '请先在 ⚙️ 设置 → Token 登录 中配置 owner Token'
+                        : '添加引用（引用文件 / 引用文件夹）'
+                    }
+                    onClick={() => {
+                      setShowKindDrawer(false);
+                      setShowPermDrawer(false);
+                      setShowAttachDrawer((v) => !v);
+                    }}
+                  >
+                    <Plus size={16} />
+                  </button>
+
+                  {showAttachDrawer && (
+                    <div className="attach-drawer-panel" role="menu" aria-label="添加引用">
+                      <div className="attach-drawer-section-label">添加</div>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="attach-menu-item"
+                        disabled={Boolean(pickingMode)}
+                        onClick={() => handlePickLocalPaths('files')}
+                      >
+                        <span className="attach-menu-left">
+                          <FilePlus2 size={16} />
+                          <span>引用文件</span>
+                          <span className="attach-menu-en">file</span>
+                        </span>
+                        <span className="attach-menu-desc">资源管理器多选</span>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="attach-menu-item"
+                        disabled={Boolean(pickingMode)}
+                        onClick={() => handlePickLocalPaths('folder')}
+                      >
+                        <span className="attach-menu-left">
+                          <FolderPlus size={16} />
+                          <span>引用文件夹</span>
+                          <span className="attach-menu-en">folder</span>
+                        </span>
+                        <span className="attach-menu-desc">资源管理器单选</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {/* Compact Instruction Type Icon Trigger */}
+                <div className="kind-drawer-wrap" ref={kindDrawerRef}>
+                  <button
+                    type="button"
+                    className={`kind-icon-btn ${showKindDrawer ? 'open' : ''}`}
+                    aria-label={`指令类型：${draftKind}`}
+                    aria-haspopup="menu"
+                    aria-expanded={showKindDrawer}
+                    title={`指令类型：${MESSAGE_KINDS.find((k) => k.value === draftKind)?.label || draftKind}（点击切换）`}
+                    onClick={() => {
+                      setShowAttachDrawer(false);
+                      setShowPermDrawer(false);
+                      setShowKindDrawer((v) => !v);
+                    }}
+                  >
+                    <Tag size={14} />
+                    {draftKind !== (activeRoom?.room_type === 'chat' ? 'chat' : 'owner_cmd') && (
+                      <span className="kind-active-dot" aria-hidden="true" />
+                    )}
+                  </button>
+
+                  {showKindDrawer && (
+                    <div className="kind-drawer-panel" role="menu" aria-label="选择指令类型">
+                      <div className="attach-drawer-section-label">指令类型</div>
+                      {MESSAGE_KINDS.map((k) => (
+                        <button
+                          key={k.value}
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={draftKind === k.value}
+                          className={`kind-menu-item ${draftKind === k.value ? 'active' : ''}`}
+                          onClick={() => {
+                            const isDualSign =
+                              k.value === 'approved_done' || k.value === 'approve_parallel';
+                            if (
+                              !isDualSign &&
+                              (draftReplyTo === latestReadyMsg?.msg_id ||
+                                draftReplyTo === latestParallelReadyMsg?.msg_id)
+                            ) {
+                              setDraftReplyTo('');
+                            }
+                            setDraftKind(k.value);
+                            setShowKindDrawer(false);
+                          }}
+                        >
+                          <span>{k.label}</span>
+                          {draftKind === k.value && <Check size={13} />}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
 
                 {/* Permission Tier Drawer (inline alongside message kind above composer) */}
                 <div className="perm-drawer-wrap" ref={permDrawerRef}>
                   <button
                     type="button"
                     className={`perm-drawer-trigger ${effectivePermissionMode}`}
-                    onClick={() => setShowPermDrawer((v) => !v)}
+                    onClick={() => {
+                      setShowAttachDrawer(false);
+                      setShowKindDrawer(false);
+                      setShowPermDrawer((v) => !v);
+                    }}
                     title="点击展开权限档位抽屉（严格只读 / 仅工作区读写 / 完全读写）"
                   >
                     {effectivePermissionMode === 'full_rw' ? (
@@ -2796,21 +2994,55 @@ export default function App() {
                   @小雨
                 </button>
 
-                <input
-                  className="input"
-                  style={{ width: 170 }}
-                  placeholder="reply_to msg_id (双签必填)"
-                  value={draftReplyTo}
-                  onChange={(e) => setDraftReplyTo(e.target.value)}
-                />
-                <input
-                  className="input"
-                  style={{ flex: 1, minWidth: 160 }}
-                  placeholder="附带证据/文件路径 refs（逗号分隔，可选）"
-                  value={draftRefs}
-                  onChange={(e) => setDraftRefs(e.target.value)}
-                />
+                {(draftKind === 'approved_done' ||
+                  draftKind === 'approve_parallel' ||
+                  Boolean(draftReplyTo.trim())) && (
+                  <input
+                    className="input"
+                    style={{ width: 190 }}
+                    placeholder="reply_to msg_id (双签必填)"
+                    value={draftReplyTo}
+                    onChange={(e) => setDraftReplyTo(e.target.value)}
+                  />
+                )}
               </div>
+
+              {draftRefItems.length > 0 && (
+                <div className="draft-refs-row" aria-label="已选文件或文件夹引用">
+                  {draftRefItems.map((item) => {
+                    const parts = item.path.split(/[\\/]/).filter(Boolean);
+                    const baseName = parts[parts.length - 1] || item.path;
+                    return (
+                      <span
+                        key={item.path}
+                        className={`draft-ref-chip ${item.kind}`}
+                        title={
+                          item.kind === 'folder'
+                            ? `${item.path}（点击复制路径）`
+                            : `${item.path}（点击只读预览）`
+                        }
+                      >
+                        <button
+                          type="button"
+                          className="draft-ref-chip-btn"
+                          onClick={() => handleClickDraftRefItem(item)}
+                        >
+                          {item.kind === 'folder' ? <FolderOpen size={12} /> : <FileText size={12} />}
+                          <span>{baseName}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="draft-ref-remove-btn"
+                          aria-label={`移除引用 ${baseName}`}
+                          onClick={() => removeDraftRefItem(item.path)}
+                        >
+                          <X size={11} />
+                        </button>
+                      </span>
+                    );
+                  })}
+                </div>
+              )}
 
               <div className="composer-row">
                 <textarea

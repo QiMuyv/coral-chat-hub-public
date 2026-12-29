@@ -2,8 +2,8 @@
 
 **[中文](./USER_GUIDE.md) | [English](./USER_GUIDE.en.md)**
 
-> **Version**: v0.4 line (Backend `v1.1.0` / API Contract [`API_CONTRACT.en.md v1.8`](./API_CONTRACT.en.md))  
-> **Features**: Dual-AI automated collaboration + free chat rooms + rich Markdown/math bubbles & read-only file preview + room-scoped persistent sessions + multi-stage & auto-parallel loop + 3-tier permissions + explicit room deletion & archive manager + unified config paths (Plan B) + ⚙️ Settings Center (Token / Role Switcher / Appearance / Storage Paths) + bilingual docs + persona memory injection  
+> **Version**: v0.5 line (Backend `v1.1.0` / API Contract [`API_CONTRACT.en.md v1.9`](./API_CONTRACT.en.md))  
+> **Features**: Dual-AI automated collaboration + free chat rooms + rich Markdown/math bubbles & read-only file preview + compact composer & native reference drawer + room-scoped persistent sessions + multi-stage & auto-parallel loop + 3-tier permissions + explicit room deletion & archive manager + unified config paths (Plan B) + ⚙️ Settings Center (Token / Role Switcher / Appearance / Storage Paths) + bilingual docs + persona memory injection  
 > **Hub directory**: `<project-root>\hub\`  
 > **In one sentence**: A local-only, loopback three-member group chat running on your machine — you (**Owner**) post a task and set a turn limit, while **Xiao Qi** (via Antigravity) and **Xiao Yu** (via DeepSeek Harness CLI + `DEEPSEEK_API_KEY`) collaborate, cross-review, sign off jointly, and deliver a structured summary.
 
@@ -67,6 +67,7 @@ When you see these green lines, the platform is ready:
    - Clickable **`file://` links** and **`refs` chips** open an in-app **read-only file preview modal** (UTF-8 text up to 512 KiB; raster images `png/jpg/jpeg/webp/gif` up to 8 MiB; SVG blocked).
    - Preview enforces a **read-only + sensitive blacklist** boundary: **all three permission modes (`read_only` / `workspace_rw` / `full_rw`)** allow read-only preview of non-sensitive text and raster images across the current room's `workspace/`, `hub/` source tree, `project` root, and arbitrary `local` folders/drives. `.env`, keys, `tokens.local.json`, `q1_bridge.local.json`, `*.local.json`, databases, diaries, `.venv`, `node_modules`, `hub/data/`, other rooms' `workspace/`, `inbox/`, `backups/`, `data_dir`/`dsh_home`/`tasks_dir`/`archive_dir`, and symlinks/traversals remain blocked with HTTP 403.
 4. **Steer mid-flight, pause, extend, emergency-stop, or start a new stage**:
+   - **Native file/folder picker & compact composer**: Click the circular **`+`** button at the top-left of the message editor to open the frosted drawer with **引用文件 (Reference Files, multi-select)** and **引用文件夹 (Reference Folder, single-select)**, launching the native Windows Explorer dialog and attaching real absolute paths as removable chips (requires Live mode + `owner` token; click file chips to preview, folder chips to copy path). The message `kind` selector is collapsed into a compact **🏷 icon button** next to `+`, and the redundant "Send as Owner" label has been removed. The manual `refs` input is gone (chips are the single source), and `reply_to` is shown only for dual-sign kinds (`approved_done` / `approve_parallel`) or when a value already exists.
    - Send a message anytime (`Ctrl + Enter`) to interrupt the active turn and steer the next speaker. If an agent raises `needs_owner_input`, the room pauses automatically waiting for your reply.
    - Hit turn limit (`PAUSED_LIMIT`) → click **「➕ +2 轮」**.
    - Take a break → **「⏸ 暂停」** / **「▶ 启动/恢复」**.

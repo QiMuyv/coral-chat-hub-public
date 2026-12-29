@@ -3,7 +3,23 @@
 [中文](./CHANGELOG.md) | [English](./CHANGELOG.en.md)
 
 > 本仓库采用语义化版本风格的发布说明；内部接口契约版本（`hub/API_CONTRACT.md`）独立编号。  
-> 本文件对应**公开脱敏版**：已移除本机路径、个人数据与内部文档引用，功能与 v0.4.0 一致。
+> 本文件对应**公开脱敏版**：已移除本机路径、个人数据与内部文档引用，功能与 v0.5.0 一致。
+
+## [v0.5.0] - 2026-12-29
+
+### 新增
+- **原生文件/文件夹选择对话框（API 契约 v1.9，仅 `owner`）**：新增 `POST /api/dialogs/pick-paths`（`backend/native_picker.py` 使用独立短命子进程调用 `tkinter.filedialog`，`files` 多选文件 / `folder` 单选文件夹，返回规范化绝对路径；`CREATE_NO_WINDOW`、ASCII-safe JSON、180s 超时、并发锁 `409 PICKER_BUSY`）；接口契约升至 v1.9，共 31 HTTP + 1 WS = 32 条路由。
+- **消息编辑框 `+` 抽屉与引用胶囊**：编辑框左上角圆形 `+` 按钮弹出磨砂玻璃抽屉（仅「引用文件」「引用文件夹」两项，呼出 Windows 原生资源管理器）；已选路径渲染为可移除胶囊，点击文件胶囊只读预览、点击文件夹胶囊复制路径。
+- **三档只读预览放宽（v1.8 增补）**：`read_only` / `workspace_rw` / `full_rw` 统一放开只读预览——本房 `workspace`、`hub` 源码、项目根 `project` 及任意 `local` 文件夹/盘符的普通文本与光栅图片均可打开（`root_kind` 扩展 `project` / `local`）；敏感文件/数据库/日记/运行时目录黑名单继续硬拒 403；前端徽标同步新增「项目文档」「本地文件」。
+- **Windows 非系统盘工作区权限排障文档**：中英双语 README / USER_GUIDE 增加 `SetNamedSecurityInfoW failed (Win32 5)` / `WRITE_OWNER` 排障说明（`rooms/` 授予当前用户可继承 FullControl 的根治方案与回滚命令，或通过设置迁移 `CORAL_HUB_ROOMS_DIR`）。
+
+### 变更
+- **极简消息编辑框**：移除「以 👑 主人 发送：」冗余文字与手动 `refs` 输入框/`draftRefs` 逗号分隔逻辑（引用仅由 `+` 抽屉胶囊生成，路径含逗号不再被误拆）；`reply_to` 仅在 `approved_done` / `approve_parallel` 或已有值时显示（双签自动回填继续保留）；指令类型收纳为 `Tag` 图标菜单。
+- 侧边栏版本标识与使用指南/前端文档适用版本升至 `v0.5`；中英双语 README / USER_GUIDE / frontend README / API 契约同步至 v1.9。
+- 公开脱敏版同步 v0.5.0 功能、测试与双语文档，继续移除本机路径、个人数据与内部文档引用。
+
+### 验证
+- 后端全量 `pytest backend/tests xiaoqi_adapter/tests -q`：**186 passed, 1 skipped**；前端 `node --test` 12 pass、`npm run build` 通过；原生选择器测试全程 mock 子进程，不弹真实 GUI。
 
 ## [v0.4.0] - 2026-12-28
 

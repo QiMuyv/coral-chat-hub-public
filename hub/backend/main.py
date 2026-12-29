@@ -16,7 +16,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 
-from . import __version__, storage_config
+from . import __version__, native_picker, storage_config
 from .adapters import BaseAdapter
 from .config import Settings
 from .database import Database
@@ -159,6 +159,12 @@ class ConfigPathsUpdate(BaseModel):
     confirm: bool = False
 
 
+class DialogPickRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    mode: Literal["files", "folder"]
+    initial_dir: str | None = Field(default=None, max_length=native_picker.MAX_INITIAL_DIR_CHARS)
+
+
 class CollabModeUpdate(BaseModel):
     model_config = ConfigDict(extra="ignore")
     mode: Literal["sync", "async_window"]
@@ -284,6 +290,13 @@ def create_app(
             )
         except storage_config.StorageConfigError as exc:
             raise HubError(exc.status_code, exc.detail)
+
+    @app.post("/api/dialogs/pick-paths")
+    async def pick_local_paths(
+        payload: DialogPickRequest,
+        _owner: Annotated[str, Depends(require_owner)],
+    ):
+        return await native_picker.pick_paths(payload.mode, payload.initial_dir)
 
     @app.get("/api/me")
     async def me(role: Annotated[str, Depends(get_role)]):

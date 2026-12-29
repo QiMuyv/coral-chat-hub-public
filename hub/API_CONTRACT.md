@@ -2,7 +2,8 @@
 
 [中文](./API_CONTRACT.md) | [English](./API_CONTRACT.en.md)
 
-> **版本**：v1.8（v1.7 基础 + 设置中心存储位置配置 `GET/PUT /api/config/paths`；100% 向后兼容 v1.0–v1.7）｜2026-12-28  
+> **版本**：v1.9（v1.8 基础 + 消息编辑框本地路径选择 `POST /api/dialogs/pick-paths`；100% 向后兼容 v1.0–v1.8）｜2026-12-29  
+> **v1.9 内容**：新增仅 `owner` 可用的 `POST /api/dialogs/pick-paths`：由独立短命子进程调用本机原生文件/文件夹选择框（`tkinter.filedialog`），`files` 多选文件 / `folder` 单选文件夹，返回规范化绝对路径；`CREATE_NO_WINDOW`、ASCII-safe JSON、180s 超时、并发锁 `409 PICKER_BUSY`（详见 §9）  
 > **v1.8 增补（只读预览权限放宽）**：所有房间均可只读预览项目根文件（`root_kind="project"`）及本机任意可读文件（任意文件夹/盘符，`root_kind="local"`）；继续保留敏感文件/密钥/数据库/日记/数据目录与运行时目录黑名单（详见 §5.5）  
 > **v1.8 内容**：新增仅 `owner` 可用的 `GET /api/config/paths` 与 `PUT /api/config/paths`：6 项存储路径白名单、来源追踪（`env` / `config_file` / `default`）、`locked_by_env` 拒绝、`confirm` 闸门、无变化 noop、`pending_restart`、运行中房间警告；定向原子写回本地 `.env`，不热切、不自动迁移、不开放 `CORAL_HUB_DIR`（详见 §8）  
 > **v1.7 内容**：`GET /api/health` 新增只读公开 `paths`（`project_root` / `hub_root` / `data_dir` / `tasks_dir` / `rooms_dir` / `archive_root`），供前端去除本机盘符硬编码；纯加法字段，原字段与鉴权不变  
@@ -120,6 +121,7 @@
 | `GET` | `/api/health` | 无 | - | 服务状态、可用 Adapter 与只读公开路径 `paths`（六字段，见 §1） |
 | `GET` | `/api/config/paths` | 仅 `owner` | - | 只读存储位置配置状态（`items` / `config_file` / `config_files` / `restart_required` / `running_rooms` / `warnings`，见 §8.2） |
 | `PUT` | `/api/config/paths` | 仅 `owner` | `{"set": {<field>: "<绝对路径>"}, "reset": ["<field>"], "confirm": bool}`（字段白名单与语义见 §8.3） | 定向写回本地配置文件，不热切；`{ok, saved_fields, reset_fields, config_file, restart_required, migrated, warnings, items}` |
+| `POST` | `/api/dialogs/pick-paths` | 仅 `owner` | `{"mode": "files"\|"folder", "initial_dir": string\|null}`（见 §9） | 弹出本机原生文件/文件夹选择框；`{"ok": true, "cancelled": bool, "paths": ["<绝对路径>", ...]}`（取消也 200） |
 | `GET` | `/api/me` | 任意合法 Token | - | `{"role": "owner\|xiaoqi\|xiaoyu"}` |
 | `GET` | `/api/rooms` | 任意合法 Token | - | `{"rooms": [Room, ...]}`（按 `updated_at` 倒序） |
 | `POST` | `/api/rooms` | 仅 `owner` | `title`, `initial_prompt`, `room_type="task\|chat"`, `burst_limit=2`（`1..6`）, `stop_criteria=""`, `max_turns=6`（`chat` 房归零 `0`）, `task_mode="discuss\|code"`, `permission_mode?="read_only\|workspace_rw\|full_rw"`, `confirm_full_rw=false`, `turn_timeout_sec?`, `starter="xiaoyu"`, `write_scope=[]`, `adapter_xiaoqi="antigravity_q1\|manual\|mock"`, `adapter_xiaoyu="headless\|mock\|manual"`, `auto_start=false`, `refs=[]`, `mentions=[]` | `{"room": Room, "initial_message": Message}`（初始状态 `DRAFT`，若 `auto_start=true` 则直接启动） |
@@ -344,9 +346,9 @@
 - `collab_mode_changed`：`{"event":"collab_mode_changed","room_id":"...","collab_mode":"sync|async_window","window_id":string|null,"barrier_id":string|null,"closer":string|null,"cancelled_dispatches":int,"room":Room}`（切换模式、手动开窗、自动开窗后广播；已并入 §4 事件清单）。
 - `room_deleted`：`{"event":"room_deleted","room_id":"..."}`（DB 删除提交成功后广播）。
 
-### 7.4 路由完整性核对（v1.8：30 HTTP + 1 WebSocket = 31）
+### 7.4 路由完整性核对（v1.9：31 HTTP + 1 WebSocket = 32）
 
-本契约覆盖 `backend/main.py` 当前全部 31 条路由：§3 共 24 条 HTTP（含 `/collab-mode`、`/auto-parallel`、`/protocol-gate` 与 v1.8 新增的 `/config/paths` GET/PUT），§5.1 共 2 条 Q1 桥接 HTTP，§5.3 共 4 条审批/写范围 HTTP，§4 共 1 条 WebSocket。
+本契约覆盖 `backend/main.py` 当前全部 32 条路由：§3 共 25 条 HTTP（含 `/collab-mode`、`/auto-parallel`、`/protocol-gate`、v1.8 `/config/paths` GET/PUT 与 v1.9 `/dialogs/pick-paths`），§5.1 共 2 条 Q1 桥接 HTTP，§5.3 共 4 条审批/写范围 HTTP，§4 共 1 条 WebSocket。
 
 ---
 
@@ -424,3 +426,39 @@
 }
 ```
 - 生效策略：仅定向写本地配置文件（只改白名单键对应行/值行；注释、BOM、CRLF/LF、`KEY：` 换行格式、`CORAL_DSH_COMMAND` JSON 行等其余内容字节级保留；同目录临时文件 → `fsync` → 解析复核 → `os.replace` 原子替换；`reset` 从所有候选文件移除该键）；**绝不热切换**运行中 `Settings` / SQLite WAL；`migrated` 恒 `false`；`running_rooms > 0` 时允许保存但返回警告（前端需二次确认）；重启 `start_hub.ps1` 后生效；接口响应/日志零密钥。
+
+---
+
+## 9. 消息编辑框本地路径选择（v1.9，仅 `owner`）
+
+> 对应实现：`backend/native_picker.py`（独立短命子进程调用 `tkinter.filedialog`）与 `backend/main.py` 的 `POST /api/dialogs/pick-paths`。供前端消息编辑框 `+` 抽屉「引用文件 / 引用文件夹」调用，只返回本地绝对路径，不读取文件内容。
+
+### 9.1 端点与鉴权
+
+- `POST /api/dialogs/pick-paths`，仅 `owner`（缺/错 Token `401`，非 owner `403`）。
+- 请求体（拒绝未知字段，`422`）：
+```json
+{"mode": "files", "initial_dir": "D:\\CoralChatHub\\rooms\\R-20261228-01\\workspace"}
+```
+  - `mode`：`"files"`（文件多选）或 `"folder"`（文件夹单选）；
+  - `initial_dir`：可选，`null` 或已存在的本地目录绝对路径；相对路径、UNC/设备路径、控制字符/NUL、超长、缺失或非目录均 `422`；空字符串/纯空白视为省略。
+- 成功响应（取消也返回 `200`）：
+```json
+{"ok": true, "cancelled": false, "paths": ["D:\\CoralChatHub\\README.md", "D:\\CoralChatHub\\CHANGELOG.md"]}
+```
+  - `paths` 为 `Path.resolve()` 规范化后的绝对路径（去重、保持顺序）；`files` 模式均为已存在文件，`folder` 模式为单个已存在目录；取消时 `cancelled=true, paths=[]`。
+
+### 9.2 错误码
+
+- `409 PICKER_BUSY`：已有另一个选择对话框打开（同一进程同时仅允许一个，非阻塞锁）；
+- `503 PICKER_UNAVAILABLE`：tkinter/子进程不可用、子进程非零退出或返回无效数据/失效路径；
+- `504 PICKER_TIMEOUT`：对话框超过 `180s` 未响应，自动强杀子进程树；
+- `422`：`mode` 非法、未知字段、`initial_dir` 非法。
+
+### 9.3 实现与安全要点
+
+- 子进程使用当前 venv 的 `sys.executable -c` 运行纯 ASCII 脚本（venv 自带 `tkinter 8.6`，零新依赖），**绝不在 uvicorn 线程中直接调用 `Tk()`**；
+- Windows 使用 `CREATE_NO_WINDOW` 防止控制台闪窗；`root.withdraw()` + `-topmost` 保证对话框置顶；
+- 父子进程通过 stdin/stdout 传输 JSON，两个方向均使用 `ensure_ascii=True` 纯 ASCII 编码，中文路径/标题不依赖 Windows 控制台代码页；
+- 超时使用 `process_utils.kill_process_tree` 清理子进程树；请求结束/异常时释放并发锁；
+- 端点不读取文件内容、不写磁盘；返回路径仅用于 `refs` 引用；pytest 全部 mock 子进程边界，绝不弹真实 GUI。

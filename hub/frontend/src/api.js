@@ -1,6 +1,6 @@
 /**
  * Coral Chat Hub REST + WebSocket Client
- * Strictly implements API_CONTRACT.md (v1.8)
+ * Strictly implements API_CONTRACT.md (v1.9)
  */
 
 const DEFAULT_BASE = 'http://127.0.0.1:8765';
@@ -173,6 +173,8 @@ export const CoralAPI = {
   getConfigPaths: (ownerToken) => request('/api/config/paths', { token: ownerToken }),
   updateConfigPaths: (payload, ownerToken) =>
     request('/api/config/paths', { method: 'PUT', token: ownerToken, body: payload }),
+  pickLocalPaths: (payload, ownerToken) =>
+    request('/api/dialogs/pick-paths', { method: 'POST', token: ownerToken, body: payload }),
   listApprovals: (roomId, token) =>
     request(`/api/rooms/${encodeURIComponent(roomId)}/approvals`, { token }),
   createApproval: (roomId, scope, ttlSec, ownerToken) =>
