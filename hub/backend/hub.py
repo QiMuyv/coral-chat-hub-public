@@ -67,6 +67,7 @@ from xiaoqi_adapter import AntigravityQ1Adapter, load_q1_config, save_q1_bridge 
 
 AGENTS = DEFAULT_AGENT_SENDERS
 ALL_AGENTS = ("owner", *DEFAULT_AGENT_SENDERS, "system")
+AGENT_DISPLAY_NAMES = {"xiaoqi": "小七", "xiaoyu": "小雨"}
 AGENT_KINDS = set(FORMAL_AGENT_KINDS)
 OWNER_KINDS = {"chat", "owner_cmd"}
 ALL_KINDS = set(FORMAL_AGENT_KINDS) | {"owner_cmd", "system", "report"}
@@ -329,6 +330,7 @@ class HubService:
                 dsh_home=settings.dsh_home,
                 rooms_dir=settings.rooms_dir,
                 command=settings.dsh_cli_command,
+                available_models=list(getattr(settings, "dsh_available_models", None) or ["deepseek-flash"]),
             ),
         }
         if adapter_overrides:
@@ -1103,6 +1105,246 @@ class HubService:
         if adapter is None:
             raise HubError(500, f"adapter not registered for {agent}: {name}")
         return adapter
+
+    # ------------------------------------------------------------------
+    # Per-room agent model / reasoning-effort settings
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _agent_session_meta(room_row: dict[str, Any], agent: str) -> dict[str, Any]:
+        state = HubService._safe_adapter_state(room_row.get("adapter_state_json"))
+        meta_all = state.get("session_meta")
+        raw = meta_all.get(agent) if isinstance(meta_all, dict) else None
+        return dict(raw) if isinstance(raw, dict) else {}
+
+    def _agent_model_capabilities(self, room_row: dict[str, Any], agent: str) -> dict[str, Any]:
+        adapter_name = self._adapter_name(room_row, agent)
+        meta = self._agent_session_meta(room_row, agent)
+        fallback = {
+            "provider": adapter_name,
+            "model": "",
+            "reasoning_effort": None,
+            "default_model": "",
+            "default_reasoning_effort": None,
+            "available_models": [],
+            "available_efforts": [],
+            "can_switch_model": False,
+            "can_switch_effort": False,
+            "apply_scope": "new_session_only",
+            "lock_reason": "当前适配器不支持在会话内切换模型或思考强度",
+        }
+        try:
+            adapter = self._resolve_adapter(agent, adapter_name)
+            raw = adapter.describe_model_capabilities(room=room_row, session_meta=meta)
+        except Exception:
+            raw = fallback
+        if not isinstance(raw, dict):
+            raw = fallback
+
+        def _clean_list(value: Any) -> list[str]:
+            out: list[str] = []
+            if isinstance(value, list):
+                for item in value:
+                    if isinstance(item, str):
+                        cleaned = item.strip()
+                        if cleaned and len(cleaned) <= 80 and cleaned not in out:
+                            out.append(cleaned)
+            return out
+
+        provider = raw.get("provider") if isinstance(raw.get("provider"), str) else adapter_name
+        model = raw.get("model") if isinstance(raw.get("model"), str) else ""
+        default_model = raw.get("default_model") if isinstance(raw.get("default_model"), str) else model
+        effort = raw.get("reasoning_effort") if isinstance(raw.get("reasoning_effort"), str) else None
+        default_effort = raw.get("default_reasoning_effort") if isinstance(raw.get("default_reasoning_effort"), str) else effort
+        lock_reason = raw.get("lock_reason") if isinstance(raw.get("lock_reason"), str) else None
+        return {
+            "provider": provider.strip()[:80],
+            "model": model.strip()[:80],
+            "reasoning_effort": effort.strip()[:40] if isinstance(effort, str) and effort.strip() else None,
+            "default_model": default_model.strip()[:80],
+            "default_reasoning_effort": (
+                default_effort.strip()[:40] if isinstance(default_effort, str) and default_effort.strip() else None
+            ),
+            "available_models": _clean_list(raw.get("available_models")),
+            "available_efforts": _clean_list(raw.get("available_efforts")),
+            "can_switch_model": raw.get("can_switch_model") is True,
+            "can_switch_effort": raw.get("can_switch_effort") is True,
+            "apply_scope": str(raw.get("apply_scope") or "new_session_only")[:40],
+            "lock_reason": lock_reason[:240] if lock_reason else None,
+        }
+
+    @staticmethod
+    def _room_default_effort(room_row: dict[str, Any], caps: dict[str, Any]) -> str | None:
+        if not caps.get("can_switch_effort"):
+            return None
+        efforts = list(caps.get("available_efforts") or [])
+        if not efforts:
+            return caps.get("default_reasoning_effort")
+        room_type = str(room_row.get("room_type") or "task").strip().lower()
+        task_mode = str(room_row.get("task_mode") or "discuss").strip().lower()
+        preferred = "low" if room_type == "chat" else ("max" if task_mode == "code" else "high")
+        if preferred in efforts:
+            return preferred
+        fallback = caps.get("default_reasoning_effort")
+        if fallback in efforts:
+            return fallback
+        return efforts[0]
+
+    def _agent_model_payload_with_conn(self, conn, room_row: dict[str, Any]) -> dict[str, Any]:
+        stored_rows = {
+            r["agent_id"]: _row_dict(r)
+            for r in conn.execute(
+                "SELECT * FROM room_agent_models WHERE room_id=?", (room_row["id"],)
+            ).fetchall()
+        }
+        agents: list[dict[str, Any]] = []
+        for agent in AGENTS:
+            caps = self._agent_model_capabilities(room_row, agent)
+            can_model = bool(caps["can_switch_model"])
+            can_effort = bool(caps["can_switch_effort"])
+            models = list(caps["available_models"]) if can_model else []
+            efforts = list(caps["available_efforts"]) if can_effort else []
+            default_model = caps["default_model"] or caps["model"]
+            if can_model and default_model and default_model not in models:
+                models.append(default_model)
+            default_effort = self._room_default_effort(room_row, caps) if can_effort else None
+            stored = stored_rows.get(agent) or {}
+            stored_model = stored.get("model") if isinstance(stored.get("model"), str) and stored.get("model").strip() else None
+            stored_effort = (
+                stored.get("reasoning_effort")
+                if isinstance(stored.get("reasoning_effort"), str) and stored.get("reasoning_effort").strip()
+                else None
+            )
+            model_from_room = bool(can_model and stored_model and (not models or stored_model in models))
+            effort_from_room = bool(can_effort and stored_effort and stored_effort in efforts)
+            if can_model:
+                model = stored_model if model_from_room else default_model
+            else:
+                model = caps["model"] or default_model
+            if can_effort:
+                effort = stored_effort if effort_from_room else default_effort
+            else:
+                effort = None
+            editable = can_model or can_effort
+            agents.append({
+                "agent_id": agent,
+                "display_name": AGENT_DISPLAY_NAMES.get(agent, agent),
+                "adapter": self._adapter_name(room_row, agent),
+                "provider": caps["provider"],
+                "model": model or "",
+                "reasoning_effort": effort,
+                "default_model": default_model or "",
+                "default_reasoning_effort": default_effort,
+                "available_models": models,
+                "available_efforts": efforts,
+                "can_switch_model": can_model,
+                "can_switch_effort": can_effort,
+                "editable": editable,
+                "locked": not editable,
+                "lock_reason": None if editable else (caps.get("lock_reason") or "当前适配器不支持在会话内切换模型或思考强度"),
+                "apply_scope": caps["apply_scope"] if editable else (caps["apply_scope"] or "new_session_only"),
+                "source": "room" if (model_from_room or effort_from_room) else "default",
+            })
+        return {"room_id": room_row["id"], "agents": agents}
+
+    def _room_agent_model_dispatch_values(
+        self, conn, room_row: dict[str, Any], agent: str
+    ) -> tuple[str | None, str | None]:
+        payload = self._agent_model_payload_with_conn(conn, room_row)
+        entry = next((item for item in payload["agents"] if item["agent_id"] == agent), None)
+        if not entry or not entry.get("editable"):
+            return None, None
+        model = entry.get("model") if entry.get("can_switch_model") else None
+        effort = entry.get("reasoning_effort") if entry.get("can_switch_effort") else None
+        return (str(model) if model else None, str(effort) if effort else None)
+
+    def list_room_agent_models(self, role: str, room_id: str) -> dict:
+        self._require_role(role)
+        with self.db.read() as conn:
+            row = self._room_row(conn, room_id)
+            return self._agent_model_payload_with_conn(conn, row)
+
+    async def update_room_agent_model(
+        self, role: str, room_id: str, agent_id: str, payload: dict[str, Any]
+    ) -> dict:
+        if role != "owner":
+            raise HubError(403, "only owner can change room agent model settings")
+        if agent_id not in AGENTS:
+            raise HubError(404, f"agent not found in room: {agent_id}")
+        if not isinstance(payload, dict):
+            raise HubError(422, "payload must be an object")
+        unknown = set(payload) - {"model", "reasoning_effort"}
+        if unknown:
+            raise HubError(422, f"unknown fields: {sorted(unknown)}")
+        if not payload:
+            raise HubError(422, "at least one of model or reasoning_effort is required")
+        model_in = payload.get("model")
+        effort_in = payload.get("reasoning_effort")
+        if model_in is not None:
+            if not isinstance(model_in, str) or not model_in.strip():
+                raise HubError(422, "model must be a non-empty string")
+            model_in = model_in.strip()
+        if effort_in is not None:
+            if not isinstance(effort_in, str) or not effort_in.strip():
+                raise HubError(422, "reasoning_effort must be a non-empty string")
+            effort_in = effort_in.strip()
+        if model_in is None and effort_in is None:
+            raise HubError(422, "at least one of model or reasoning_effort is required")
+        with self.db.read() as conn:
+            room_row = self._room_row(conn, room_id)
+            current = self._agent_model_payload_with_conn(conn, room_row)
+        entry = next((item for item in current["agents"] if item["agent_id"] == agent_id), None)
+        if entry is None:
+            raise HubError(404, f"agent not found in room: {agent_id}")
+        if model_in is not None:
+            if not entry["can_switch_model"]:
+                raise HubError(409, entry.get("lock_reason") or "model switching is locked for this agent")
+            if model_in not in entry["available_models"]:
+                raise HubError(422, f"unsupported model for {agent_id}: {model_in}")
+        if effort_in is not None:
+            if not entry["can_switch_effort"]:
+                raise HubError(409, entry.get("lock_reason") or "reasoning effort switching is locked for this agent")
+            if effort_in not in entry["available_efforts"]:
+                raise HubError(422, f"unsupported reasoning_effort for {agent_id}: {effort_in}")
+        new_model = model_in if model_in is not None else entry["model"]
+        new_effort = effort_in if effort_in is not None else entry["reasoning_effort"]
+        if not new_model and entry["can_switch_model"]:
+            raise HubError(422, "model is required")
+        now = now_iso()
+        with self.db.transaction() as conn:
+            self._room_row(conn, room_id)
+            old_row = conn.execute(
+                "SELECT * FROM room_agent_models WHERE room_id=? AND agent_id=?",
+                (room_id, agent_id),
+            ).fetchone()
+            old = _row_dict(old_row) if old_row else None
+            conn.execute(
+                """INSERT INTO room_agent_models(room_id, agent_id, model, reasoning_effort, updated_at, updated_by)
+                   VALUES(?,?,?,?,?,?)
+                   ON CONFLICT(room_id, agent_id) DO UPDATE SET
+                     model=excluded.model,
+                     reasoning_effort=excluded.reasoning_effort,
+                     updated_at=excluded.updated_at,
+                     updated_by=excluded.updated_by""",
+                (room_id, agent_id, new_model, new_effort, now, role),
+            )
+            self._audit(conn, room_id, role, "agent_model_updated", {
+                "agent_id": agent_id,
+                "old_model": old.get("model") if old else entry["default_model"],
+                "old_reasoning_effort": old.get("reasoning_effort") if old else entry["default_reasoning_effort"],
+                "model": new_model,
+                "reasoning_effort": new_effort,
+                "source": "room",
+                "updated_at": now,
+            })
+        with self.db.read() as conn:
+            updated = self._agent_model_payload_with_conn(conn, self._room_row(conn, room_id))
+        try:
+            await self.events.broadcast(room_id, {
+                "event": "agent_models_updated", "room_id": room_id, "agent_models": updated,
+            })
+        except Exception:
+            pass
+        return updated
 
     def _remember_secret(self, secret: Any) -> None:
         if isinstance(secret, str) and len(secret.strip()) >= 4:
@@ -3275,6 +3517,7 @@ class HubService:
                 row_del = self._room_row(conn, room_id)
                 # FK-safe order; audit_events has no FK and is intentionally kept.
                 conn.execute("DELETE FROM room_stages WHERE room_id=?", (room_id,))
+                conn.execute("DELETE FROM room_agent_models WHERE room_id=?", (room_id,))
                 conn.execute("DELETE FROM approvals WHERE room_id=?", (room_id,))
                 conn.execute("DELETE FROM reports WHERE room_id=?", (room_id,))
                 conn.execute("DELETE FROM messages WHERE room_id=?", (room_id,))
@@ -3990,6 +4233,9 @@ class HubService:
                 unconsumed_anchor, pause_boundary = self._unconsumed_owner_anchor(conn, fresh_room_row)
                 binding = self._resolve_agent_session_binding(fresh_room_row, agent)
                 run_collab_mode, run_collab_state = parse_collab_fields(fresh_room_row)
+                agent_model, agent_reasoning_effort = self._room_agent_model_dispatch_values(
+                    conn, fresh_room_row, agent
+                )
             cache_result = self._refresh_room_cache(room_id, messages=messages)
             cache_index_path: Path | None = None
             cache_latest_seq = 0
@@ -4036,6 +4282,8 @@ class HubService:
                     str(fresh_room_row.get("room_type") or "task") == "task"
                     and int(fresh_room_row.get("auto_parallel_enabled") or 0)
                 ),
+                model=agent_model,
+                reasoning_effort=agent_reasoning_effort,
             )
             try:
                 result = await asyncio.wait_for(adapter.dispatch(ctx), timeout=float(room_row["turn_timeout_sec"]))
@@ -4076,6 +4324,7 @@ class HubService:
         should_finalize = False
         sibling_rows: list[dict] = []
         safe = self._sanitize_failure_text(raw_text)
+        stale_failure = False
         try:
             with self.db.transaction() as conn:
                 drow = _row_dict(conn.execute("SELECT * FROM dispatches WHERE id=?", (dispatch_id,)).fetchone())
@@ -4115,46 +4364,56 @@ class HubService:
                         "UPDATE dispatches SET status='aborted', finished_at=?, error=? WHERE id=? AND status IN ('pending','running')",
                         (now, "stale or aborted failure discarded", dispatch_id),
                     )
-                    return
-                state = self._safe_adapter_state(room_row["adapter_state_json"])
-                session_ids = self._collect_state_session_ids(state)
-                safe = self._sanitize_failure_text(raw_text, session_ids=session_ids)
-                fingerprint = self._failure_fingerprint(room_id, safe)
-                previous = self._failure_reports.get(room_id)
-                should_finalize = True
-                if previous is not None:
-                    prev_fp, prev_ts = previous
-                    if prev_fp == fingerprint and (now_mono - prev_ts) < FAILURE_REPORT_COOLDOWN_SEC:
-                        should_finalize = False
-                conn.execute(
-                    "UPDATE dispatches SET status='failed', finished_at=?, error=? WHERE id=?",
-                    (now, safe, dispatch_id),
-                )
-                # T-11: atomically invalidate all sibling in-flight dispatches;
-                # preserve arrived progress for resume/switch-sync.
-                sibling_rows = self._mark_running_dispatches_aborted(conn, room_id, "sibling_failed")
-                f_state["active_speakers"] = []
-                reason = f"adapter failure: {safe}"
-                pause_anchor = self._compute_pause_anchor(conn, room_row, int(room_row["expected_seq"]))
-                conn.execute(
-                    "UPDATE rooms SET status='PAUSED_ERROR', active_speaker=NULL, collab_state_json=?, last_reason=?, "
-                    "paused_at_seq=?, version=version+1, updated_at=? WHERE id=? AND version=?",
-                    (dumps(f_state), reason, pause_anchor, now, room_id, room_row["version"]),
-                )
-                self._audit(conn, room_id, "system", "dispatch_failed", {
-                    "dispatch_id": dispatch_id, "error": safe,
-                    "retryable": bool(getattr(exc, "retryable", False)),
-                })
-                self._audit(conn, room_id, "system", "room_paused_error", {"reason": reason})
-                if should_finalize:
-                    self._failure_reports[room_id] = (fingerprint, now_mono)
-                    self._audit(conn, room_id, "system", "failure_report_scheduled", {"fingerprint": fingerprint})
+                    self._audit(conn, room_id, "system", "dispatch_aborted", {
+                        "dispatch_id": dispatch_id, "agent": agent, "reason": "stale_or_aborted_failure",
+                    })
+                    stale_failure = True
                 else:
-                    self._audit(conn, room_id, "system", "failure_report_suppressed", {"fingerprint": fingerprint})
+                    state = self._safe_adapter_state(room_row["adapter_state_json"])
+                    session_ids = self._collect_state_session_ids(state)
+                    safe = self._sanitize_failure_text(raw_text, session_ids=session_ids)
+                    fingerprint = self._failure_fingerprint(room_id, safe)
+                    previous = self._failure_reports.get(room_id)
+                    should_finalize = True
+                    if previous is not None:
+                        prev_fp, prev_ts = previous
+                        if prev_fp == fingerprint and (now_mono - prev_ts) < FAILURE_REPORT_COOLDOWN_SEC:
+                            should_finalize = False
+                    conn.execute(
+                        "UPDATE dispatches SET status='failed', finished_at=?, error=? WHERE id=?",
+                        (now, safe, dispatch_id),
+                    )
+                    # T-11: atomically invalidate all sibling in-flight dispatches;
+                    # preserve arrived progress for resume/switch-sync.
+                    sibling_rows = self._mark_running_dispatches_aborted(conn, room_id, "sibling_failed")
+                    f_state["active_speakers"] = []
+                    reason = f"adapter failure: {safe}"
+                    pause_anchor = self._compute_pause_anchor(conn, room_row, int(room_row["expected_seq"]))
+                    conn.execute(
+                        "UPDATE rooms SET status='PAUSED_ERROR', active_speaker=NULL, collab_state_json=?, last_reason=?, "
+                        "paused_at_seq=?, version=version+1, updated_at=? WHERE id=? AND version=?",
+                        (dumps(f_state), reason, pause_anchor, now, room_id, room_row["version"]),
+                    )
+                    self._audit(conn, room_id, "system", "dispatch_failed", {
+                        "dispatch_id": dispatch_id, "error": safe,
+                        "retryable": bool(getattr(exc, "retryable", False)),
+                    })
+                    self._audit(conn, room_id, "system", "room_paused_error", {"reason": reason})
+                    if should_finalize:
+                        self._failure_reports[room_id] = (fingerprint, now_mono)
+                        self._audit(conn, room_id, "system", "failure_report_scheduled", {"fingerprint": fingerprint})
+                    else:
+                        self._audit(conn, room_id, "system", "failure_report_suppressed", {"fingerprint": fingerprint})
         except Exception:
             self.log.exception("failed to record dispatch failure")
             return
         try:
+            if stale_failure:
+                await self.events.broadcast(room_id, {
+                    "event": "dispatch_status", "room_id": room_id, "agent": agent,
+                    "status": "aborted", "turn_no": turn_no, "detail": "stale_or_aborted",
+                })
+                return
             if sibling_rows:
                 await self._cancel_dispatch_rows(room_id, sibling_rows)
             await self.events.broadcast(room_id, {
@@ -4591,6 +4850,18 @@ class HubService:
                         except (TypeError, ValueError):
                             cache_latest_seq = 0
                         context_mode = str(getattr(result, "context_mode", "") or "")[:40]
+                        reasoning_effort = str(getattr(result, "reasoning_effort", "") or "")[:20]
+                        raw_usage = getattr(result, "usage", {}) or {}
+                        safe_usage: dict[str, int] = {}
+                        if isinstance(raw_usage, dict):
+                            for key in (
+                                "inputTokens", "outputTokens", "totalTokens",
+                                "cacheReadTokens", "cacheWriteTokens", "reasoningTokens",
+                                "steps", "tool_calls",
+                            ):
+                                value = raw_usage.get(key)
+                                if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+                                    safe_usage[key] = value
                         conn.execute(
                             "UPDATE rooms SET status=?, turn_count=?, last_agent_sender=?, active_speaker=NULL, next_speaker=?, "
                             "burst_remaining=?, expected_seq=?, last_reason=?, adapter_state_json=?, collab_mode=?, collab_state_json=?, "
@@ -4632,6 +4903,11 @@ class HubService:
                             "window_size": window_size,
                             "cache_latest_seq": cache_latest_seq,
                             "resolved_model": safe_model,
+                            "configured_model": self._sanitize_failure_text(
+                                getattr(result, "model", "") or "", session_ids=redaction_ids
+                            )[:80],
+                            "reasoning_effort": reasoning_effort,
+                            "token_usage": safe_usage,
                             "backend_note": safe_note,
                         })
                         msg_row = _row_dict(conn.execute("SELECT * FROM messages WHERE room_id=? AND seq=?", (room_id, seq)).fetchone())
@@ -4644,6 +4920,11 @@ class HubService:
         except AdapterProtocolError:
             raise
         if stale or msg_obj is None:
+            if stale and room_id and agent:
+                await self.events.broadcast(room_id, {
+                    "event": "dispatch_status", "room_id": room_id, "agent": agent,
+                    "status": "aborted", "turn_no": int(turn_no or 0), "detail": "stale_or_aborted",
+                })
             return
         self._failure_reports.pop(room_id, None)
         if sibling_rows:

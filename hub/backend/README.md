@@ -3,8 +3,8 @@
 [中文](./README.md) | [English](./README.en.md)
 
 > Owner：Xiaoyu（DeepSeek Harness adapter）｜Reviewer / 前端：Xiaoqi（Antigravity & frontend）  
-> 接口契约：[`hub/API_CONTRACT.md`](../API_CONTRACT.md)（v1.9，向后兼容 v1.0–v1.8；v1.6 补全并行/门禁契约，v1.7 新增 `/api/health.paths`，v1.8 新增仅 owner 的存储位置配置 `GET/PUT /api/config/paths`，v1.9 新增仅 owner 的原生文件/文件夹选择端点 `POST /api/dialogs/pick-paths`）  
-> 状态：Phase 1–3.3 核心能力均已落地（双签状态机、自由聊天室、受控写权限、Q1 断线自愈、房间级持久会话、串并自动循环 + 协议门禁、聊天气泡与只读文件预览）；方案 B 配置统一、v0.3 存储位置配置 API、v0.4 三档只读预览放宽、v1.9 原生路径选择与 v0.5.1 宿主/沙箱环境净化、派生缓存 fail-open、`STREAM_CLOSED` 单次有界重试、启动脚本代理去重/只读诊断、manifest 条件式文案均已落盘：`CORAL_HUB_DIR` 配置内重定向生效、`/api/health.paths` 只读路径下发、`start_hub.ps1` 三处 `.env` 候选 + `CORAL_HUB_DATA_DIR` 解析、`.env.example` 全变量模板、owner-only 6 项存储路径读写与定向原子回写、`native_picker.py` 原生对话框及 `scrub_sandbox_runtime_env()`；测试见 §5。
+> 接口契约：[`hub/API_CONTRACT.md`](../API_CONTRACT.md)（v1.10，向后兼容 v1.0–v1.9；v1.6 补全并行/门禁契约，v1.7 新增 `/api/health.paths`，v1.8 新增仅 owner 的存储位置配置 `GET/PUT /api/config/paths`，v1.9 新增仅 owner 的原生文件/文件夹选择端点 `POST /api/dialogs/pick-paths`，v1.10 新增房间级动态模型与思考强度 `GET/PUT /api/rooms/{room_id}/agent-models...`）  
+> 状态：Phase 1–3.3 核心能力均已落地（双签状态机、自由聊天室、受控写权限、Q1 断线自愈、房间级持久会话、串并自动循环 + 协议门禁、聊天气泡与只读文件预览）；方案 B 配置统一、v0.3 存储位置配置 API、v0.4 三档只读预览放宽、v1.9 原生路径选择、v0.5.1 宿主/沙箱环境净化、派生缓存 fail-open、`STREAM_CLOSED` 单次有界重试、启动脚本代理去重/只读诊断、manifest 条件式文案，以及 v0.5.2 房间级模型/思考强度 API、DSH `--patch` overlay、Token 用量审计、`BILI_SESSIONS_DIR` 隔离与 B-010 陈旧派发收尾广播均已落盘：`CORAL_HUB_DIR` 配置内重定向生效、`/api/health.paths` 只读路径下发、`start_hub.ps1` 三处 `.env` 候选 + `CORAL_HUB_DATA_DIR` 解析、`.env.example` 全变量模板、owner-only 6 项存储路径读写与定向原子回写、`native_picker.py` 原生对话框及 `scrub_sandbox_runtime_env()`；测试见 §5。
 
 纯本地（仅 `127.0.0.1`）的 FastAPI 后端：SQLite WAL 唯一真相源、事务化状态机、Outbox 派发、`MockAdapter`、`ManualAdapter`、官方 DSH `HeadlessCliAdapter`（`DEEPSEEK_API_KEY` + `coral-control` 结构化双签）、Antigravity Q1 `AntigravityQ1Adapter`（Q1 桥接热更新）、写范围审批记录、WebSocket 实时广播、结案/暂停 Markdown 单向归档。
 
@@ -40,7 +40,7 @@ hub/
 │  │  └─ headless.py                # 官方 DSH Headless CLI（NDJSON 解析/续聊/超时杀树/密钥脱敏）
 │  ├─ requirements.txt
 │  ├─ .env.example
-│  └─ tests/                        # 隔离 TestClient / 临时数据目录 / 假 CLI 的自动化测试与冒烟脚本
+│  └─ tests/                        # 隔离 TestClient / 临时数据目录 / 假 CLI 的自动化测试与冒烟脚本（含 test_agent_models.py / test_stale_dispatch_broadcast.py）
 └─ data/                            # 运行时数据（不入库）：coral_hub.db*、tokens.local.json、q1_bridge.local.json、context_cache、dsh_home
 ```
 
@@ -227,6 +227,13 @@ cd hub
 - **`STREAM_CLOSED` 单次重试**：仅当 `rc != 0`、无有效 `final.text` 且命中精确错误（`STREAM_CLOSED` / `stream ended before message_stop` / 结构化 `TRANSPORT` 错误码）时重试一次并复用原 `session_id`；等待 2s 前校验剩余 deadline；`backend_note` 标记 `transient_stream_retry=true`。注意：若失败回合已执行有副作用工具调用，重发可能重复执行，根治需 DSH 上游把该错误纳入重试策略。
 - **测试**：`test_runtime_env_sanitization.py` 5 项、`test_context_cache.py` fail-open 4 项、`test_headless_adapter.py` 重试 5 项；`start_hub.ps1` 的环境净化/代理去重/诊断脱敏由 `test_start_hub_config.py` 双 shell 参数化覆盖。
 
+### 4.8 房间级动态模型与思考强度（v1.10 / v0.5.2）
+
+- **接口**：`GET /api/rooms/{room_id}/agent-models`（任意合法 Token 只读）返回 `{"room_id", "agents": [...]}`，每项含 `agent_id / display_name / adapter / provider / model / reasoning_effort / default_model / default_reasoning_effort / available_models / available_efforts / can_switch_model / can_switch_effort / editable / locked / lock_reason / apply_scope / source`；`PUT /api/rooms/{room_id}/agent-models/{agent_id}`（仅 `owner`，`extra="forbid"`、至少一项）校验能力白名单并持久化 `room_agent_models`；锁定 Agent（如 Q1 `new_session_only`）返回 `409`，非法值/未知字段/空载荷 `422`，未知 Agent `404`。
+- **默认与能力**：Q1 `antigravity_q1` 当前会话锁定（新开会话才可指定模型/强度）；DSH `headless` 可切换 `available_models`（来自 `CORAL_DSH_AVAILABLE_MODELS`，默认 `["deepseek-flash"]`）与 `off / low / high / max`，`apply_scope="next_turn"`，默认强度 `chat=low`、`task/discuss=high`、`task/code=max`；配置保存后不打断在途回合，下回合派发生效。
+- **DSH overlay 与状态隔离**：在 `<dsh_home>/overlays/` 预生成完整 `(provider, model, reasoning_effort)` YAML 并记录 `profiles/headless/cordis.patch.yml` 基线 SHA-256，基线变化自动重建/清理旧文件；子进程命令行传 `--profile headless --patch <overlay> --json`；为子进程注入 `BILI_SESSIONS_DIR=<DSH_HOME>/billion_context_sessions` 隔离 `billion-context` 插件状态。
+- **审计与广播**：更新写 `agent_model_updated` 审计并广播 WS `agent_models_updated`；DSH `status/step_end` 的 `usage` 累加与 `tool_call` 计数写入 `dispatch_completed` 审计的 `token_usage`（含 `configured_model` / `reasoning_effort`）。测试 `test_agent_models.py` 全 mock 假子进程，不调用真实模型；B-010 陈旧派发修复由 `test_stale_dispatch_broadcast.py` 覆盖（事务提交后补广播 `dispatch_status aborted`，统一自动超时/房间级陈旧清理路径）。
+
 ---
 
 ## 5. 自动化测试与冒烟
@@ -249,8 +256,9 @@ cd hub
 - **设置与存储位置**：owner-only 鉴权、来源/锁定/待重启、全角冒号与 DSH JSON 行/BOM/CRLF 保留、跨文件 reset、noop/confirm、路径校验、不热切；
 - **原生路径选择（v1.9）**：owner-only 鉴权 401/403、mode/未知字段/`initial_dir` 422、files/folder/取消/中文路径、并发锁 409 与锁释放、坏结果/子进程失败 503、超时 504 杀进程树（全部 mock，无真实 GUI）。
 - **宿主沙箱与断流加固（v0.5.1）**：runtime env 净化 5 项、`context_cache` 5 处删除/清理 fail-open 4 项、`STREAM_CLOSED` 收敛重试 5 项、`start_hub.ps1` 环境净化/代理去重/诊断脱敏双 shell 15 项。
+- **动态模型与陈旧派发（v0.5.2）**：房间模型/思考强度默认值、锁定 Agent、越权/非法值/未知字段校验、持久化与删房级联、DSH `--patch` overlay 基线与子进程参数、`BILI_SESSIONS_DIR` 注入、Token 用量审计与 WS 广播；B-010 自动/手动陈旧派发 `aborted` 广播与前端思考气泡清理回归测试。
 
-全量结果：**206 passed, 1 skipped**（含 10 项原生选择器测试，全部 mock 子进程，不触发真实弹窗）。
+全量结果：**213 passed, 1 skipped**（含 10 项原生选择器测试，全部 mock 子进程，不触发真实弹窗）。
 
 真实 uvicorn + WebSocket 冒烟：
 

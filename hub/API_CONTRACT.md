@@ -2,7 +2,8 @@
 
 [中文](./API_CONTRACT.md) | [English](./API_CONTRACT.en.md)
 
-> **版本**：v1.9（v1.8 基础 + 消息编辑框本地路径选择 `POST /api/dialogs/pick-paths`；100% 向后兼容 v1.0–v1.8）｜2026-12-29  
+> **版本**：v1.10（v1.9 基础 + 房间级动态模型与思考强度 `GET/PUT /api/rooms/{room_id}/agent-models...`；100% 向后兼容 v1.0–v1.9）｜2026-12-29  
+> **v1.10 内容**：新增房间级动态「模型与思考强度」接口：`GET /api/rooms/{room_id}/agent-models`（任意合法 Token 只读）与 `PUT /api/rooms/{room_id}/agent-models/{agent_id}`（仅 `owner`）；适配器能力声明、`room_agent_models` 表持久化、DSH `--patch` overlay 下回合生效、Token 用量写入 `dispatch_completed` 审计，并新增 WS `agent_models_updated` 事件（详见 §10）  
 > **v1.9 内容**：新增仅 `owner` 可用的 `POST /api/dialogs/pick-paths`：由独立短命子进程调用本机原生文件/文件夹选择框（`tkinter.filedialog`），`files` 多选文件 / `folder` 单选文件夹，返回规范化绝对路径；`CREATE_NO_WINDOW`、ASCII-safe JSON、180s 超时、并发锁 `409 PICKER_BUSY`（详见 §9）  
 > **v1.8 增补（只读预览权限放宽）**：所有房间均可只读预览项目根文件（`root_kind="project"`）及本机任意可读文件（任意文件夹/盘符，`root_kind="local"`）；继续保留敏感文件/密钥/数据库/日记/数据目录与运行时目录黑名单（详见 §5.5）  
 > **v1.8 内容**：新增仅 `owner` 可用的 `GET /api/config/paths` 与 `PUT /api/config/paths`：6 项存储路径白名单、来源追踪（`env` / `config_file` / `default`）、`locked_by_env` 拒绝、`confirm` 闸门、无变化 noop、`pending_restart`、运行中房间警告；定向原子写回本地 `.env`，不热切、不自动迁移、不开放 `CORAL_HUB_DIR`（详见 §8）  
@@ -143,6 +144,8 @@
 | `POST` | `/api/rooms/{id}/new-stage` | 仅 `owner` | `{"add_turns": 6, "stop_criteria?": "...", "starter?": "xiaoyu\|xiaoqi", "auto_resume": true}` | `{"room": Room, "stage_message": Message}`（保留旧阶段双签归档不可变，显式开启新阶段） |
 | `GET` | `/api/rooms/{id}/stages` | 任意合法 Token | - | `{"stages": [StageArchive, ...]}` |
 | `PUT` | `/api/rooms/{id}/permission-mode` | 仅 `owner` | `{"permission_mode": "read_only\|workspace_rw\|full_rw", "confirm_full_rw": false, "write_scope?": [...]}` | `{"room": Room}`（中途提/降权留痕，下回合生效；升至 `full_rw` 须 `confirm_full_rw=true`） |
+| `GET` | `/api/rooms/{room_id}/agent-models` | 任意合法 Token | - | `{"room_id": "...", "agents": [AgentModelEntry, ...]}`（Q1 锁定、DSH 可切换；字段与语义见 §10.1） |
+| `PUT` | `/api/rooms/{room_id}/agent-models/{agent_id}` | 仅 `owner` | `{"model"?: string, "reasoning_effort"?: string}`（至少一项，未知字段 422；见 §10.2） | 持久化覆盖并返回同样的 `{"room_id": "...", "agents": [...]}`；锁定 Agent 409、未知 Agent 404、非法值 422 |
 
 ---
 
@@ -156,6 +159,7 @@
 * `{"event": "report_ready", "room": Room, "report": ReportCard}`
 * `{"event": "collab_mode_changed", "room_id": "...", "collab_mode": "sync|async_window", "window_id": "W-1"|null, "barrier_id": "B-003"|null, "closer": "xiaoqi"|"xiaoyu"|null, "cancelled_dispatches": int, "room": Room}`（手动切换模式、手动开窗、自动开窗后广播）
 * `{"event": "room_deleted", "room_id": "..."}`（DB 删除提交成功后广播；对应 §6.2 第 4 条）
+* `{"event": "agent_models_updated", "room_id": "...", "agent_models": {"room_id": "...", "agents": [AgentModelEntry, ...]}}`（模型/思考强度更新持久化后广播；`agent_models` 为与 `GET` 相同结构的完整房间模型载荷，见 §10）
 
 ---
 
@@ -346,9 +350,9 @@
 - `collab_mode_changed`：`{"event":"collab_mode_changed","room_id":"...","collab_mode":"sync|async_window","window_id":string|null,"barrier_id":string|null,"closer":string|null,"cancelled_dispatches":int,"room":Room}`（切换模式、手动开窗、自动开窗后广播；已并入 §4 事件清单）。
 - `room_deleted`：`{"event":"room_deleted","room_id":"..."}`（DB 删除提交成功后广播）。
 
-### 7.4 路由完整性核对（v1.9：31 HTTP + 1 WebSocket = 32）
+### 7.4 路由完整性核对（v1.10：33 HTTP + 1 WebSocket = 34）
 
-本契约覆盖 `backend/main.py` 当前全部 32 条路由：§3 共 25 条 HTTP（含 `/collab-mode`、`/auto-parallel`、`/protocol-gate`、v1.8 `/config/paths` GET/PUT 与 v1.9 `/dialogs/pick-paths`），§5.1 共 2 条 Q1 桥接 HTTP，§5.3 共 4 条审批/写范围 HTTP，§4 共 1 条 WebSocket。
+本契约覆盖 `backend/main.py` 当前全部 34 条路由：§3 共 27 条 HTTP（含 `/collab-mode`、`/auto-parallel`、`/protocol-gate`、v1.8 `/config/paths` GET/PUT、v1.9 `/dialogs/pick-paths` 与 v1.10 `/agent-models` GET/PUT），§5.1 共 2 条 Q1 桥接 HTTP，§5.3 共 4 条审批/写范围 HTTP，§4 共 1 条 WebSocket。
 
 ---
 
@@ -462,3 +466,75 @@
 - 父子进程通过 stdin/stdout 传输 JSON，两个方向均使用 `ensure_ascii=True` 纯 ASCII 编码，中文路径/标题不依赖 Windows 控制台代码页；
 - 超时使用 `process_utils.kill_process_tree` 清理子进程树；请求结束/异常时释放并发锁；
 - 端点不读取文件内容、不写磁盘；返回路径仅用于 `refs` 引用；pytest 全部 mock 子进程边界，绝不弹真实 GUI。
+
+---
+
+## 10. 房间级动态模型与思考强度（v1.10）
+
+> 对应实现：`backend/main.py`、`backend/hub.py`、`backend/database.py`（`room_agent_models` 表）与各 Adapter 的 `describe_model_capabilities()`；前端由 `AgentModelDrawer.jsx` 动态渲染。v1.10 为纯加法扩展，旧端点与消息结构不变。
+
+### 10.1 查询房间模型能力（任意合法 Token）
+
+`GET /api/rooms/{room_id}/agent-models`
+
+- 鉴权：任意合法角色 Token（`owner` / `xiaoqi` / `xiaoyu` 均可只读）；房间不存在返回 `404`。
+- 返回：
+
+```json
+{
+  "room_id": "R-...",
+  "agents": [
+    {
+      "agent_id": "xiaoyu",
+      "display_name": "小雨",
+      "adapter": "headless",
+      "provider": "deepseek-official",
+      "model": "deepseek-flash",
+      "reasoning_effort": "low",
+      "default_model": "deepseek-flash",
+      "default_reasoning_effort": "low",
+      "available_models": ["deepseek-flash"],
+      "available_efforts": ["off", "low", "high", "max"],
+      "can_switch_model": true,
+      "can_switch_effort": true,
+      "editable": true,
+      "locked": false,
+      "lock_reason": "",
+      "apply_scope": "next_turn",
+      "source": "default"
+    }
+  ]
+}
+```
+
+- 字段语义：`source` 为 `default`（运行时默认/房间类型默认）或 `room`（本房覆盖持久化）；`apply_scope` 为 `next_turn` / `new_session_only` / `restart`；`editable = !locked && can_switch_model/can_switch_effort` 对应可写性；`locked` 为 `true` 时附带 `lock_reason`。
+- 能力差异：
+  - `antigravity_q1`（小七 / Q1）：当前会话不可切换，`locked=true`、`editable=false`、`apply_scope="new_session_only"`、`available_models=[]`、`available_efforts=[]`，`lock_reason` 说明仅新开会话可指定模型/强度。
+  - `headless`（小雨 / DSH）：`can_switch_model=true`、`can_switch_effort=true`、`apply_scope="next_turn"`、`available_efforts=["off","low","high","max"]`；`available_models` 来自 `CORAL_DSH_AVAILABLE_MODELS`（默认 `["deepseek-flash"]`）；默认强度按房间类型：`chat=low`、`task/discuss=high`、`task/code=max`。
+  - `manual` / `mock` 等不支持切换的适配器返回锁定态与原因。
+
+### 10.2 更新模型/思考强度（仅 `owner`）
+
+`PUT /api/rooms/{room_id}/agent-models/{agent_id}`
+
+- 鉴权：仅 `owner`（缺/错 Token 401、非 owner 403）；未知 `agent_id` 返回 `404`。
+- 请求体（`extra="forbid"`，至少提供一项）：
+
+```json
+{"model": "deepseek-flash", "reasoning_effort": "high"}
+```
+
+- 校验与错误码：
+  - `422`：空请求体、未知字段、字段类型/长度非法、`model` 不在 `available_models`、`reasoning_effort` 不在 `available_efforts`（含 `medium` 等不在 `off/low/high/max` 的值）；
+  - `409`：目标 Agent 锁定（如 Q1 `new_session_only`）或适配器拒绝切换；
+  - `404`：房间或 Agent 不存在。
+- 成功返回与 `GET` 相同结构（`{"room_id", "agents"}`），目标条目 `source="room"`；配置写入 `room_agent_models` 表并在重启后保留，删房级联清理。
+- 副作用：写 `agent_model_updated` 审计（含 `agent_id` / `old_model` / `old_reasoning_effort` / `model` / `reasoning_effort` / `source` / `updated_at`）；广播 WS `agent_models_updated`（结构见 §4）。
+
+### 10.3 派发生效与审计观测
+
+- 修改后**不打断在途派发**，下一次派发生效：`DispatchContext` 携带 `model` 与 `reasoning_effort`；锁定 Agent 的配置请求在写入前被拒绝。
+- DSH `--patch` overlays：后端在 `<dsh_home>/overlays/` 下按 `(provider, model, reasoning_effort)` 预生成完整 YAML，并以 `<dsh_home>/profiles/headless/cordis.patch.yml` 的 SHA-256 作为基线；基线变化时自动重建并清理旧 overlay，子进程命令行传 `--profile headless --patch <overlay> --json`。
+- `billion-context` 状态隔离：为 DSH 子进程设置 `BILI_SESSIONS_DIR=<DSH_HOME>/billion_context_sessions`，避免与桌面版 DSH 共用插件 SQLite 状态。
+- Token 用量：解析 DSH NDJSON `status/step_end` 的 `usage`（多次相加）及 `tool_call` 事件，在 `dispatch_completed` 审计中记录 `configured_model`、`reasoning_effort` 与 `token_usage`（`inputTokens` / `outputTokens` / `totalTokens` / `cacheReadTokens` / `cacheWriteTokens` / `reasoningTokens` / `steps` / `tool_calls`）；响应与日志不输出密钥。
+- 实现边界：模型/强度仅接受能力白名单值；overlay 仅由后端根据固定 profile 基线与白名单参数生成，不接受客户端提供的任意路径或任意配置内容；pytest 全程使用假子进程，不调用真实模型。

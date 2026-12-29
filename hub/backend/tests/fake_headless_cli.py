@@ -18,12 +18,24 @@ def _log_argv(argv: list[str]) -> None:
     log = os.environ.get("FAKE_DSH_ARGS_LOG")
     if not log:
         return
+    patch_path = None
+    patch_content = None
+    if "--patch" in argv:
+        idx = argv.index("--patch")
+        if idx + 1 < len(argv):
+            patch_path = argv[idx + 1]
+            try:
+                patch_content = Path(patch_path).read_text(encoding="utf-8")
+            except OSError:
+                patch_content = None
     entry = {
         "argv": argv,
         "cwd": os.getcwd(),
         "dsh_home": os.environ.get("DSH_HOME"),
         "has_api_key": bool(os.environ.get("DEEPSEEK_API_KEY")),
         "electron_run_as_node": os.environ.get("ELECTRON_RUN_AS_NODE"),
+        "patch_path": patch_path,
+        "patch_content": patch_content,
     }
     with open(log, "a", encoding="utf-8") as fh:
         fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
@@ -103,6 +115,18 @@ def main() -> int:
     print(json.dumps({"type": "status", "phase": "turn_start", "turn": 1}), flush=True)
     print(json.dumps({"type": "thinking", "text": "fake reasoning that is not forwarded as content"}), flush=True)
     print(json.dumps({"type": "text", "text": "fake committed draft"}), flush=True)
+    if os.environ.get("FAKE_DSH_USAGE") == "1":
+        print(json.dumps({"type": "tool_call", "callId": "call-1", "tool": "read_file", "input": {"path": "x"}}), flush=True)
+        print(json.dumps({
+            "type": "status", "phase": "step_end", "turn": 1, "step": 1,
+            "usage": {"inputTokens": 1000, "outputTokens": 200, "totalTokens": 1200,
+                      "cacheReadTokens": 600, "reasoningTokens": 50},
+        }), flush=True)
+        print(json.dumps({
+            "type": "status", "phase": "step_end", "turn": 1, "step": 2,
+            "usage": {"inputTokens": 1500, "outputTokens": 300, "totalTokens": 1800,
+                      "cacheReadTokens": 900, "reasoningTokens": 80},
+        }), flush=True)
     print(json.dumps({"type": "status", "phase": "turn_end", "turn": 1, "reason": {"kind": "completed"}}), flush=True)
     print(json.dumps({"type": "final", "sessionId": session_id, "reason": {"kind": "completed"}, "text": answer}, ensure_ascii=False), flush=True)
     return 0

@@ -2,7 +2,8 @@
 
 [中文](./API_CONTRACT.md) | [English](./API_CONTRACT.en.md)
 
-> **Version**: v1.9 (v1.8 base + message composer local path picker `POST /api/dialogs/pick-paths`; 100% backward compatible with v1.0–v1.8) | 2026-12-29  
+> **Version**: v1.10 (v1.9 base + dynamic per-room model & reasoning effort `GET/PUT /api/rooms/{room_id}/agent-models...`; 100% backward compatible with v1.0–v1.9) | 2026-12-29  
+> **v1.10 contents**: adds dynamic per-room model & reasoning-effort APIs: `GET /api/rooms/{room_id}/agent-models` (readable by any valid token) and `PUT /api/rooms/{room_id}/agent-models/{agent_id}` (`owner` only); adapter capability declarations, `room_agent_models` persistence, DSH `--patch` overlays effective next turn, token usage recorded in `dispatch_completed` audits, and a new WS `agent_models_updated` event (see §10).  
 > **v1.9 contents**: adds owner-only `POST /api/dialogs/pick-paths`: a dedicated short-lived child process opens the native file/folder dialog (`tkinter.filedialog`), supporting `files` multi-select and `folder` single-select and returning validated absolute paths; `CREATE_NO_WINDOW`, ASCII-safe JSON, 180s timeout, and concurrency lock `409 PICKER_BUSY` (see §9).  
 > **v1.8 addendum (read-only preview relaxation)**: all rooms may preview project-root files (`root_kind="project"`) and any readable local file on any folder/drive (`root_kind="local"`) read-only; sensitive-file/secret/database/diary/data-dir and runtime-dir blacklists remain enforced (see §5.5)  
 > **v1.8 contents**: adds owner-only `GET /api/config/paths` and `PUT /api/config/paths`: six-path allow-list, source tracking (`env` / `config_file` / `default`), `locked_by_env` rejection, `confirm` gate, no-op when unchanged, `pending_restart`, running-room warnings; targeted atomic writes to the local `.env`, no hot switching, no automatic migration, `CORAL_HUB_DIR` not editable (see §8).  
@@ -143,6 +144,8 @@
 | `POST` | `/api/rooms/{id}/new-stage` | `owner` only | `{"add_turns": 6, "stop_criteria?": "...", "starter?": "xiaoyu\|xiaoqi", "auto_resume": true}` | `{"room": Room, "stage_message": Message}` (keeps old stage dual-sign archive immutable, explicitly starts a new stage) |
 | `GET` | `/api/rooms/{id}/stages` | any valid token | - | `{"stages": [StageArchive, ...]}` |
 | `PUT` | `/api/rooms/{id}/permission-mode` | `owner` only | `{"permission_mode": "read_only\|workspace_rw\|full_rw", "confirm_full_rw": false, "write_scope?": [...]}` | `{"room": Room}` (mid-room escalation is audited and applies next turn; escalating to `full_rw` requires `confirm_full_rw=true`) |
+| `GET` | `/api/rooms/{room_id}/agent-models` | Any valid token | - | `{"room_id": "...", "agents": [AgentModelEntry, ...]}` (Q1 locked, DSH switchable; fields and semantics in §10.1) |
+| `PUT` | `/api/rooms/{room_id}/agent-models/{agent_id}` | `owner` only | `{"model"?: string, "reasoning_effort"?: string}` (at least one field, unknown fields 422; see §10.2) | Persists the override and returns the same `{"room_id": "...", "agents": [...]}`; locked agent 409, unknown agent 404, invalid value 422 |
 
 ---
 
@@ -156,6 +159,7 @@ The backend broadcasts JSON events to all connected clients in the room:
 * `{"event": "report_ready", "room": Room, "report": ReportCard}`
 * `{"event": "collab_mode_changed", "room_id": "...", "collab_mode": "sync|async_window", "window_id": "W-1"|null, "barrier_id": "B-003"|null, "closer": "xiaoqi"|"xiaoyu"|null, "cancelled_dispatches": int, "room": Room}` (broadcast after manual mode switch, manual window open, or automatic window open)
 * `{"event": "room_deleted", "room_id": "..."}` (broadcast after the DB delete commits; corresponds to §6.2 item 4)
+* `{"event": "agent_models_updated", "room_id": "...", "agent_models": {"room_id": "...", "agents": [AgentModelEntry, ...]}}` (broadcast after a model/effort update persists; `agent_models` is the complete room payload with the same shape as `GET`, see §10)
 
 ---
 
@@ -346,9 +350,9 @@ So both `AntigravityQ1Adapter` (Xiaoqi) and `HeadlessCliAdapter` (Xiaoyu) can au
 - `collab_mode_changed`: `{"event":"collab_mode_changed","room_id":"...","collab_mode":"sync|async_window","window_id":string|null,"barrier_id":string|null,"closer":string|null,"cancelled_dispatches":int,"room":Room}` (broadcast after mode switches, manual window opening, and automatic window opening; included in §4).
 - `room_deleted`: `{"event":"room_deleted","room_id":"..."}` (broadcast after the DB delete commits).
 
-### 7.4 Route completeness check (v1.9: 31 HTTP + 1 WebSocket = 32)
+### 7.4 Route completeness check (v1.10: 33 HTTP + 1 WebSocket = 34)
 
-This contract covers all 32 routes currently registered in `backend/main.py`: 25 HTTP routes in §3 (including `/collab-mode`, `/auto-parallel`, `/protocol-gate`, v1.8 `/config/paths` GET/PUT, and v1.9 `/dialogs/pick-paths`), 2 Q1 bridge HTTP routes in §5.1, 4 approval/write-scope HTTP routes in §5.3, and 1 WebSocket route in §4.
+This contract covers all 34 routes currently registered in `backend/main.py`: 27 HTTP routes in §3 (including `/collab-mode`, `/auto-parallel`, `/protocol-gate`, v1.8 `/config/paths` GET/PUT, v1.9 `/dialogs/pick-paths` and v1.10 `/agent-models` GET/PUT), 2 Q1 bridge HTTP routes in §5.1, 4 approval/write-scope HTTP routes in §5.3, and 1 WebSocket route in §4.
 
 ---
 
@@ -462,3 +466,75 @@ This contract covers all 32 routes currently registered in `backend/main.py`: 25
 - parent/child JSON over stdin/stdout uses `ensure_ascii=True` in both directions so Chinese paths/titles never depend on the Windows console code page;
 - timeout uses `process_utils.kill_process_tree`; the concurrency lock is released in `finally`;
 - the endpoint never reads file contents or writes to disk; returned paths are only for `refs`; pytest mocks the subprocess boundary and never opens a real GUI.
+
+---
+
+## 10. Dynamic Per-Room Model & Reasoning Effort (v1.10)
+
+> Implementation: `backend/main.py`, `backend/hub.py`, `backend/database.py` (`room_agent_models` table), and each adapter's `describe_model_capabilities()`; the frontend renders dynamically via `AgentModelDrawer.jsx`. v1.10 is purely additive; existing endpoints and message shapes are unchanged.
+
+### 10.1 Read room model capabilities (any valid token)
+
+`GET /api/rooms/{room_id}/agent-models`
+
+- Auth: any valid role token (`owner` / `xiaoqi` / `xiaoyu` may read); missing room returns `404`.
+- Response:
+
+```json
+{
+  "room_id": "R-...",
+  "agents": [
+    {
+      "agent_id": "xiaoyu",
+      "display_name": "Xiaoyu",
+      "adapter": "headless",
+      "provider": "deepseek-official",
+      "model": "deepseek-flash",
+      "reasoning_effort": "low",
+      "default_model": "deepseek-flash",
+      "default_reasoning_effort": "low",
+      "available_models": ["deepseek-flash"],
+      "available_efforts": ["off", "low", "high", "max"],
+      "can_switch_model": true,
+      "can_switch_effort": true,
+      "editable": true,
+      "locked": false,
+      "lock_reason": "",
+      "apply_scope": "next_turn",
+      "source": "default"
+    }
+  ]
+}
+```
+
+- Field semantics: `source` is `default` (runtime default / room-type default) or `room` (persisted per-room override); `apply_scope` is `next_turn` / `new_session_only` / `restart`; `locked=true` entries include `lock_reason`.
+- Capability differences:
+  - `antigravity_q1` (Xiaoqi / Q1): cannot switch inside the current session; `locked=true`, `editable=false`, `apply_scope="new_session_only"`, `available_models=[]`, `available_efforts=[]`, with a `lock_reason` explaining that model/effort can only be chosen when opening a new session.
+  - `headless` (Xiaoyu / DSH): `can_switch_model=true`, `can_switch_effort=true`, `apply_scope="next_turn"`, `available_efforts=["off","low","high","max"]`; `available_models` comes from `CORAL_DSH_AVAILABLE_MODELS` (default `["deepseek-flash"]`); default effort follows room type: `chat=low`, `task/discuss=high`, `task/code=max`.
+  - Unsupported adapters such as `manual` / `mock` return a locked entry with a reason.
+
+### 10.2 Update model / reasoning effort (`owner` only)
+
+`PUT /api/rooms/{room_id}/agent-models/{agent_id}`
+
+- Auth: `owner` only (missing/invalid token 401, non-owner 403); unknown `agent_id` returns `404`.
+- Request body (`extra="forbid"`, at least one field required):
+
+```json
+{"model": "deepseek-flash", "reasoning_effort": "high"}
+```
+
+- Validation and errors:
+  - `422`: empty body, unknown fields, invalid field type/length, `model` not in `available_models`, `reasoning_effort` not in `available_efforts` (including values such as `medium` outside `off/low/high/max`);
+  - `409`: target agent is locked (e.g. Q1 `new_session_only`) or the adapter rejects switching;
+  - `404`: room or agent does not exist.
+- Success returns the same shape as `GET` (`{"room_id", "agents"}`) with the updated entry marked `source="room"`; overrides persist in the `room_agent_models` table across restarts and cascade-delete with the room.
+- Side effects: writes an `agent_model_updated` audit (`agent_id` / `old_model` / `old_reasoning_effort` / `model` / `reasoning_effort` / `source` / `updated_at`) and broadcasts the WS `agent_models_updated` event (see §4).
+
+### 10.3 Dispatch application and audit observability
+
+- Changes never interrupt an in-flight dispatch and take effect on the next dispatch: `DispatchContext` carries `model` and `reasoning_effort`; locked agents are rejected before persisting.
+- DSH `--patch` overlays: the backend pre-generates complete `(provider, model, reasoning_effort)` YAML files under `<dsh_home>/overlays/`, tracking a SHA-256 baseline of `<dsh_home>/profiles/headless/cordis.patch.yml`; when the baseline changes, overlays are regenerated and stale ones cleaned; the child command receives `--profile headless --patch <overlay> --json`.
+- `billion-context` state isolation: DSH child processes receive `BILI_SESSIONS_DIR=<DSH_HOME>/billion_context_sessions` so the plugin SQLite store is not shared with desktop DSH.
+- Token usage: parses and sums `usage` from DSH NDJSON `status/step_end` events and counts `tool_call` events; `dispatch_completed` audits record `configured_model`, `reasoning_effort`, and `token_usage` (`inputTokens` / `outputTokens` / `totalTokens` / `cacheReadTokens` / `cacheWriteTokens` / `reasoningTokens` / `steps` / `tool_calls`); responses and logs never expose secrets.
+- Implementation boundary: only whitelisted capability values are accepted; overlays are generated solely from the fixed profile baseline and validated parameters, never from client-supplied paths or arbitrary config; pytest uses fake child processes and never calls a real model.

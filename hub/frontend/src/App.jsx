@@ -39,6 +39,7 @@ import {
 } from 'lucide-react';
 import {
   CoralAPI,
+  DEMO_AGENT_MODELS,
   DEMO_MESSAGES,
   DEMO_REPORT,
   DEMO_ROOM,
@@ -50,6 +51,7 @@ import {
 import GlassDefs from './components/GlassDefs.jsx';
 import MarkdownBubble from './components/MarkdownBubble.jsx';
 import FilePreviewModal from './components/FilePreviewModal.jsx';
+import AgentModelDrawer, { FourPointStarIcon } from './components/AgentModelDrawer.jsx';
 import { copyText, formatCopyPath, parseFileTarget } from './utils/linkUtils.js';
 
 const ROLE_META = {
@@ -92,6 +94,10 @@ function isRoomInFlight(rm) {
     return true;
   }
   return Boolean(rm.active_speaker);
+}
+
+function shouldClearDispatchForRoom(rm) {
+  return !rm || rm.status !== 'RUNNING' || !isRoomInFlight(rm);
 }
 
 const STORAGE_FIELD_META = {
@@ -389,6 +395,11 @@ export default function App() {
   const [collabBusy, setCollabBusy] = useState(false);
   const [autoParallelBusy, setAutoParallelBusy] = useState(false);
   const [showPermDrawer, setShowPermDrawer] = useState(false);
+  const [showModelDrawer, setShowModelDrawer] = useState(false);
+  const [agentModelsData, setAgentModelsData] = useState({ room_id: null, agents: [] });
+  const [agentModelsLoading, setAgentModelsLoading] = useState(false);
+  const [agentModelsError, setAgentModelsError] = useState('');
+  const [agentModelBusyId, setAgentModelBusyId] = useState('');
   const [gateInfo, setGateInfo] = useState(null);
   const [gateBusy, setGateBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -473,6 +484,7 @@ export default function App() {
   const chatScrollRef = useRef(null);
   const chatEndRef = useRef(null);
   const permDrawerRef = useRef(null);
+  const modelDrawerRef = useRef(null);
   const attachDrawerRef = useRef(null);
   const kindDrawerRef = useRef(null);
   const roomGenRef = useRef(0);
@@ -521,17 +533,22 @@ export default function App() {
   useEffect(() => {
     setShowReportModal(false);
     setShowPermDrawer(false);
+    setShowModelDrawer(false);
     setShowAttachDrawer(false);
     setShowKindDrawer(false);
+    setAgentModelsError('');
     setGateInfo(null);
   }, [activeRoomId, mode]);
 
-  // Close composer drawers (permission / attach / kind) on outside click or Escape
+  // Close composer drawers (permission / model / attach / kind) on outside click or Escape
   useEffect(() => {
-    if (!showPermDrawer && !showAttachDrawer && !showKindDrawer) return undefined;
+    if (!showPermDrawer && !showModelDrawer && !showAttachDrawer && !showKindDrawer) return undefined;
     const onPointerDown = (e) => {
       if (showPermDrawer && permDrawerRef.current && !permDrawerRef.current.contains(e.target)) {
         setShowPermDrawer(false);
+      }
+      if (showModelDrawer && modelDrawerRef.current && !modelDrawerRef.current.contains(e.target)) {
+        setShowModelDrawer(false);
       }
       if (showAttachDrawer && attachDrawerRef.current && !attachDrawerRef.current.contains(e.target)) {
         setShowAttachDrawer(false);
@@ -543,6 +560,7 @@ export default function App() {
     const onKeyDown = (e) => {
       if (e.key === 'Escape') {
         setShowPermDrawer(false);
+        setShowModelDrawer(false);
         setShowAttachDrawer(false);
         setShowKindDrawer(false);
       }
@@ -553,7 +571,7 @@ export default function App() {
       window.removeEventListener('mousedown', onPointerDown);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [showPermDrawer, showAttachDrawer, showKindDrawer]);
+  }, [showPermDrawer, showModelDrawer, showAttachDrawer, showKindDrawer]);
 
   // Close report / archive confirm modals on Escape key
   useEffect(() => {
@@ -908,6 +926,8 @@ export default function App() {
       setOlderError('');
       setPendingNewCount(0);
       setLatestReport(DEMO_REPORT);
+      setAgentModelsData(DEMO_AGENT_MODELS);
+      setAgentModelsError('');
       setArchiveData({
         archive_root: 'archive/deleted_workspaces',
         archives: [
@@ -939,6 +959,7 @@ export default function App() {
       wsRef.current.close();
       wsRef.current = null;
     }
+    setDispatchInfo(null);
     if (mode !== 'live' || !activeRoomId || !currentToken) return;
 
     const gen = roomGenRef.current + 1;
@@ -1044,6 +1065,7 @@ export default function App() {
         const roomData = await CoralAPI.getRoom(activeRoomId, currentToken);
         if (cancelled || roomGenRef.current !== gen) return;
         setActiveRoom(roomData.room);
+        if (shouldClearDispatchForRoom(roomData.room)) setDispatchInfo(null);
         setLatestReport(roomData.latest_report || null);
         try {
           const appData = await CoralAPI.listApprovals(activeRoomId, ownerToken || currentToken);
@@ -1063,12 +1085,14 @@ export default function App() {
       onClose: () => {
         if (roomGenRef.current === gen) {
           setWsConnected(false);
+          setDispatchInfo(null);
           loadTailFallback();
         }
       },
       onError: () => {
         if (roomGenRef.current === gen) {
           setWsConnected(false);
+          setDispatchInfo(null);
           loadTailFallback();
         }
       },
@@ -1077,10 +1101,14 @@ export default function App() {
         if (ev.event === 'room_snapshot') {
           window.clearTimeout(fallbackTimer);
           setActiveRoom(ev.room);
+          setDispatchInfo(null);
           setLatestReport(ev.latest_report || null);
           applySnapshotWindow(ev);
         } else if (ev.event === 'message_created') {
-          if (ev.room) setActiveRoom(ev.room);
+          if (ev.room) {
+            setActiveRoom(ev.room);
+            if (shouldClearDispatchForRoom(ev.room)) setDispatchInfo(null);
+          }
           const incomingMsg = ev.message;
           if (incomingMsg) {
             const msgKey = incomingMsg.msg_id || `seq:${incomingMsg.seq}`;
@@ -1118,22 +1146,42 @@ export default function App() {
           );
         } else if (ev.event === 'room_updated') {
           setActiveRoom(ev.room);
+          if (shouldClearDispatchForRoom(ev.room)) setDispatchInfo(null);
           setRooms((prev) => prev.map((r) => (r.id === ev.room.id ? ev.room : r)));
         } else if (ev.event === 'collab_mode_changed') {
           if (ev.room) {
             setActiveRoom(ev.room);
+            if (shouldClearDispatchForRoom(ev.room)) setDispatchInfo(null);
             setRooms((prev) => prev.map((r) => (r.id === ev.room.id ? ev.room : r)));
           }
+        } else if (ev.event === 'agent_models_updated') {
+          if (ev.agent_models && (!ev.room_id || ev.room_id === activeRoomId)) {
+            setAgentModelsData(ev.agent_models);
+            setAgentModelsError('');
+          }
         } else if (ev.event === 'dispatch_status') {
-          setDispatchInfo(ev.status === 'running' ? ev : null);
+          if (ev.room_id && ev.room_id !== activeRoomId) return;
+          if (ev.status === 'running') {
+            setDispatchInfo(ev);
+          } else {
+            setDispatchInfo((prev) => {
+              if (!prev) return null;
+              if (!ev.agent || prev.agent === ev.agent) return null;
+              return prev;
+            });
+          }
         } else if (ev.event === 'report_ready') {
-          if (ev.room) setActiveRoom(ev.room);
+          if (ev.room) {
+            setActiveRoom(ev.room);
+            if (shouldClearDispatchForRoom(ev.room)) setDispatchInfo(null);
+          }
           if (ev.report) setLatestReport(ev.report);
         } else if (ev.event === 'room_deleted') {
           const deletedId = ev.room_id;
           setRooms((prev) => {
             const next = prev.filter((r) => r.id !== deletedId);
             if (activeRoomId === deletedId) {
+              setDispatchInfo(null);
               setActiveRoomId(next[0]?.id || null);
               if (!next.length) {
                 setActiveRoom(null);
@@ -1509,6 +1557,91 @@ export default function App() {
       setApprovalInfo(appData);
     } catch {
       // ignore non-fatal approval fetch errors
+    }
+  };
+
+  const refreshAgentModels = useCallback(
+    async (roomId = activeRoomId) => {
+      if (mode === 'demo') {
+        setAgentModelsError('');
+        setAgentModelsData((prev) => (prev?.agents?.length ? prev : DEMO_AGENT_MODELS));
+        return;
+      }
+      if (!roomId || !currentToken) {
+        setAgentModelsData({ room_id: null, agents: [] });
+        setAgentModelsError('');
+        return;
+      }
+      setAgentModelsLoading(true);
+      setAgentModelsError('');
+      try {
+        const data = await CoralAPI.getRoomAgentModels(roomId, currentToken);
+        setAgentModelsData({
+          room_id: data.room_id || roomId,
+          agents: Array.isArray(data.agents) ? data.agents : [],
+        });
+      } catch (err) {
+        setAgentModelsError(`读取模型能力失败: ${err.message}`);
+      } finally {
+        setAgentModelsLoading(false);
+      }
+    },
+    [mode, activeRoomId, currentToken]
+  );
+
+  useEffect(() => {
+    if (mode === 'demo') {
+      setAgentModelsData(DEMO_AGENT_MODELS);
+      setAgentModelsError('');
+      return;
+    }
+    if (!activeRoomId || !currentToken) {
+      setAgentModelsData({ room_id: null, agents: [] });
+      setAgentModelsError('');
+      return;
+    }
+    refreshAgentModels(activeRoomId);
+  }, [mode, activeRoomId, currentToken, refreshAgentModels]);
+
+  const handleUpdateAgentModel = async (agentId, patch) => {
+    if (!activeRoom || !agentId || !patch || agentModelBusyId) return;
+    setAgentModelsError('');
+    if (mode === 'demo') {
+      setAgentModelsData((prev) => ({
+        ...prev,
+        agents: (prev.agents || []).map((ag) => {
+          if (ag.agent_id !== agentId || ag.locked) return ag;
+          return {
+            ...ag,
+            model: patch.model !== undefined ? patch.model : ag.model,
+            reasoning_effort:
+              patch.reasoning_effort !== undefined ? patch.reasoning_effort : ag.reasoning_effort,
+            source: 'room',
+          };
+        }),
+      }));
+      showToast('演示模式：已切换模型/强度（下一轮生效）');
+      return;
+    }
+    setAgentModelBusyId(agentId);
+    try {
+      const updated = await CoralAPI.updateRoomAgentModel(
+        activeRoom.id,
+        agentId,
+        patch,
+        ownerToken
+      );
+      setAgentModelsData({
+        room_id: updated.room_id || activeRoom.id,
+        agents: Array.isArray(updated.agents) ? updated.agents : [],
+      });
+      const changedAg = (updated.agents || []).find((a) => a.agent_id === agentId);
+      const effLabel = changedAg?.reasoning_effort ? ` · ${changedAg.reasoning_effort}` : '';
+      showToast(`已保存 ${changedAg?.display_name || agentId}（${changedAg?.model || ''}${effLabel}），下一轮生效`);
+    } catch (err) {
+      setAgentModelsError(`更新模型/强度失败: ${err.message}`);
+    } finally {
+      setAgentModelBusyId('');
     }
   };
 
@@ -1939,6 +2072,15 @@ export default function App() {
     : activeRoom?.active_speaker
     ? [activeRoom.active_speaker]
     : [];
+  const liveDispatchAgent =
+    activeRoom?.status === 'RUNNING' &&
+    dispatchInfo?.room_id === activeRoom?.id &&
+    dispatchInfo?.agent &&
+    (activeSpeakers.length === 0 || activeSpeakers.includes(dispatchInfo.agent))
+      ? dispatchInfo.agent
+      : null;
+  const thinkingAgent =
+    activeRoom?.status === 'RUNNING' ? activeSpeakers[0] || liveDispatchAgent : null;
   const arrivedMap = collabState?.arrived && typeof collabState.arrived === 'object' ? collabState.arrived : {};
   const requiredAgents =
     Array.isArray(collabState?.required_agents) && collabState.required_agents.length > 0
@@ -1969,7 +2111,7 @@ export default function App() {
           (activeRoom?.status === 'RUNNING' &&
             !activeRoom?.active_speaker &&
             !activeRoom?.next_speaker &&
-            !dispatchInfo)))
+            !liveDispatchAgent)))
   );
   const effectiveWriteScope = approvalInfo?.effective_write_scope || [];
   const hasActiveWriteGrant = effectiveWriteScope.length > 0 && Boolean(approvalInfo?.active_approval_id);
@@ -2003,7 +2145,7 @@ export default function App() {
             </div>
             <div>
               <h1>珊瑚交流群</h1>
-              <small>Coral Chat Hub · v0.5.1</small>
+              <small>Coral Chat Hub · v0.5.2</small>
             </div>
           </div>
           <div className="brand-actions">
@@ -2443,14 +2585,14 @@ export default function App() {
                           );
                         })}
                       </span>
-                    ) : (activeSpeakers.length > 0 || dispatchInfo) ? (
+                    ) : thinkingAgent ? (
                       <span
                         className="thinking-pill"
                         data-state="working"
-                        data-agent={dispatchInfo?.agent || activeSpeakers[0] || 'xiaoyu'}
+                        data-agent={thinkingAgent}
                       >
-                        <RoleAvatar role={dispatchInfo?.agent || activeSpeakers[0]} size="sm" />
-                        {ROLE_META[dispatchInfo?.agent || activeSpeakers[0]]?.label} 正在执笔思考…
+                        <RoleAvatar role={thinkingAgent} size="sm" />
+                        {ROLE_META[thinkingAgent]?.label} 正在执笔思考…
                       </span>
                     ) : waitingForOwner ? (
                       <span className="badge CHAT">✨ 等待主人下一句</span>
@@ -2763,6 +2905,7 @@ export default function App() {
                     onClick={() => {
                       setShowKindDrawer(false);
                       setShowPermDrawer(false);
+                      setShowModelDrawer(false);
                       setShowAttachDrawer((v) => !v);
                     }}
                   >
@@ -2804,6 +2947,54 @@ export default function App() {
                   )}
                 </div>
 
+                {/* Four-Point Star Dynamic Room Agent Model & Reasoning Effort Drawer (right of "+") */}
+                <div className="model-drawer-wrap" ref={modelDrawerRef}>
+                  <button
+                    type="button"
+                    className={`model-star-btn ${showModelDrawer ? 'open' : ''}`}
+                    aria-label="模型与思考强度"
+                    aria-haspopup="dialog"
+                    aria-expanded={showModelDrawer}
+                    title="模型与思考强度（按当前房间 Agent 动态显示）"
+                    onClick={() => {
+                      setShowAttachDrawer(false);
+                      setShowKindDrawer(false);
+                      setShowPermDrawer(false);
+                      setShowModelDrawer((v) => {
+                        const next = !v;
+                        if (next && mode === 'live' && activeRoom?.id) {
+                          refreshAgentModels(activeRoom.id);
+                        }
+                        return next;
+                      });
+                    }}
+                  >
+                    <FourPointStarIcon size={15} />
+                  </button>
+
+                  {showModelDrawer && (
+                    <AgentModelDrawer
+                      agents={agentModelsData.agents}
+                      loading={agentModelsLoading}
+                      error={agentModelsError}
+                      busyAgentId={agentModelBusyId}
+                      canEdit={role === 'owner' || mode === 'demo'}
+                      inFlightAgents={[
+                        ...(Array.isArray(activeRoom?.active_speakers) ? activeRoom.active_speakers : []),
+                        ...(Array.isArray(activeRoom?.collab_state?.active_speakers)
+                          ? activeRoom.collab_state.active_speakers
+                          : []),
+                        ...(activeRoom?.active_speaker ? [activeRoom.active_speaker] : []),
+                        ...(dispatchInfo?.agent ? [dispatchInfo.agent] : []),
+                      ].filter(Boolean)}
+                      RoleAvatar={RoleAvatar}
+                      onRefresh={() => refreshAgentModels(activeRoom?.id)}
+                      onSelect={handleUpdateAgentModel}
+                      onClose={() => setShowModelDrawer(false)}
+                    />
+                  )}
+                </div>
+
                 {/* Compact Instruction Type Icon Trigger */}
                 <div className="kind-drawer-wrap" ref={kindDrawerRef}>
                   <button
@@ -2816,6 +3007,7 @@ export default function App() {
                     onClick={() => {
                       setShowAttachDrawer(false);
                       setShowPermDrawer(false);
+                      setShowModelDrawer(false);
                       setShowKindDrawer((v) => !v);
                     }}
                   >
@@ -2857,7 +3049,34 @@ export default function App() {
                   )}
                 </div>
 
-                {/* Permission Tier Drawer (inline alongside message kind above composer) */}
+                <button
+                  type="button"
+                  className={`btn btn-sm ${draftMentions.includes('xiaoqi') ? 'btn-primary' : ''}`}
+                  onClick={() => toggleMention('xiaoqi')}
+                >
+                  @小七
+                </button>
+                <button
+                  type="button"
+                  className={`btn btn-sm ${draftMentions.includes('xiaoyu') ? 'btn-primary' : ''}`}
+                  onClick={() => toggleMention('xiaoyu')}
+                >
+                  @小雨
+                </button>
+
+                {(draftKind === 'approved_done' ||
+                  draftKind === 'approve_parallel' ||
+                  Boolean(draftReplyTo.trim())) && (
+                  <input
+                    className="input"
+                    style={{ width: 190 }}
+                    placeholder="reply_to msg_id (双签必填)"
+                    value={draftReplyTo}
+                    onChange={(e) => setDraftReplyTo(e.target.value)}
+                  />
+                )}
+
+                {/* Permission Tier Drawer (pinned far right above composer) */}
                 <div className="perm-drawer-wrap" ref={permDrawerRef}>
                   <button
                     type="button"
@@ -2865,6 +3084,7 @@ export default function App() {
                     onClick={() => {
                       setShowAttachDrawer(false);
                       setShowKindDrawer(false);
+                      setShowModelDrawer(false);
                       setShowPermDrawer((v) => !v);
                     }}
                     title="点击展开权限档位抽屉（严格只读 / 仅工作区读写 / 完全读写）"
@@ -2978,33 +3198,6 @@ export default function App() {
                     </div>
                   )}
                 </div>
-
-                <button
-                  type="button"
-                  className={`btn btn-sm ${draftMentions.includes('xiaoqi') ? 'btn-primary' : ''}`}
-                  onClick={() => toggleMention('xiaoqi')}
-                >
-                  @小七
-                </button>
-                <button
-                  type="button"
-                  className={`btn btn-sm ${draftMentions.includes('xiaoyu') ? 'btn-primary' : ''}`}
-                  onClick={() => toggleMention('xiaoyu')}
-                >
-                  @小雨
-                </button>
-
-                {(draftKind === 'approved_done' ||
-                  draftKind === 'approve_parallel' ||
-                  Boolean(draftReplyTo.trim())) && (
-                  <input
-                    className="input"
-                    style={{ width: 190 }}
-                    placeholder="reply_to msg_id (双签必填)"
-                    value={draftReplyTo}
-                    onChange={(e) => setDraftReplyTo(e.target.value)}
-                  />
-                )}
               </div>
 
               {draftRefItems.length > 0 && (

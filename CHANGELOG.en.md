@@ -3,7 +3,22 @@
 [中文](./CHANGELOG.md) | [English](./CHANGELOG.en.md)
 
 > This repository follows semantic-versioning-style release notes; the internal API contract version (`hub/API_CONTRACT.md`) is versioned independently.  
-> This file corresponds to the **sanitized public edition**: local paths, personal data, and internal document references have been removed; functionality matches v0.5.1.
+> This file corresponds to the **sanitized public edition**: local paths, personal data, and internal document references have been removed; functionality matches v0.5.2.
+
+## [v0.5.2] - 2026-12-29
+
+### Added
+- **Dynamic per-room model & reasoning effort (API contract v1.10, 34 routes)**: adds `GET /api/rooms/{room_id}/agent-models` (readable by any valid token) and `PUT /api/rooms/{room_id}/agent-models/{agent_id}` (`owner` only). Capabilities are derived dynamically from the room's real agents: Xiaoqi Q1 stays locked in the current session (`new_session_only`; only selectable in a new session); Xiaoyu DSH can switch models (from `CORAL_DSH_AVAILABLE_MODELS`, default `deepseek-flash`) and effort `off / low / high / max` (defaults: chat `low`, discuss `high`, code `max`). Updates never interrupt in-flight turns and apply next turn; overrides persist in the `room_agent_models` table and cascade-delete with the room.
+- **DSH `--patch` overlays & token-usage audits**: pre-generates complete YAML overlays per `(provider, model, reasoning_effort)` with a SHA-256 profile-baseline check; child processes run `--profile headless --patch <overlay> --json` and receive `BILI_SESSIONS_DIR` to isolate `billion-context` plugin state; parses `status/step_end` `usage` and `tool_call` counts into `dispatch_completed` audits' `token_usage` (with `configured_model` / `reasoning_effort`).
+- **Model & reasoning-effort drawer (`AgentModelDrawer.jsx`)**: adds a circular frosted-glass four-point star (`✦`) button to the right of `+`; the drawer renders dynamically from `agents[]`; locked agents show 🔒 and a lock reason, while switchable agents open a cascading "Reasoning Effort" flyout and model picker leftward; `owner` updates sync live over WS `agent_models_updated`; the permission-tier button moves to the far right and opens leftward.
+- **Stale-dispatch cleanup broadcast (B-010)**: both automatic dispatch timeout/stale-result paths and room-level stale cleanup now broadcast `dispatch_status` `aborted` after transaction commit; the frontend clears the matching thinking pill to eliminate ghost "thinking" indicators; added `test_stale_dispatch_broadcast.py` regression tests.
+
+### Changed
+- API contract upgraded to **v1.10** (33 HTTP + 1 WS = 34 routes), adding WS event `agent_models_updated` and §10 contract notes; sidebar label, user guide and frontend docs versions upgraded to `v0.5.2`.
+- Sanitized public edition synced with v0.5.2 features, tests and bilingual docs, continuing to remove local paths, personal data, and internal document references.
+
+### Verification
+- Backend full suite `pytest backend/tests xiaoqi_adapter/tests -q`: **213 passed, 1 skipped**; frontend `node --test` 12 pass and `npm run build` pass; model/overlay/usage tests mock child processes and never call real models or open real GUIs.
 
 ## [v0.5.1] - 2026-12-29
 

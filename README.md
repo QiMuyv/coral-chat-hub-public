@@ -24,6 +24,7 @@
 
 - **三人协作房间**：`owner` + `xiaoqi` + `xiaoyu` 三角色本地 Token 鉴权；`task` 房采用 `ready_to_finish → approved_done` 双签结案（跨阶段/自批硬拦截）；`chat` 房按 `burst_limit` 波次防刷额度、永不误结案。
 - **聊天气泡增强**：气泡内支持 Markdown / GFM 表格 / 代码高亮 / KaTeX 数学公式 / URL 链接；点击 `file:///...#Lx-Ly` 链接或 `refs` 胶囊可只读弹窗预览本地文本与光栅图片（`GET /api/rooms/{id}/file`，所有权限模式均可预览任意本机非敏感文件，敏感文件/目录黑名单与体积/类型上限继续硬拒）。消息编辑框 `+` 抽屉可调用本机原生资源管理器选择引用文件/文件夹（`POST /api/dialogs/pick-paths`，仅 owner）。
+- **房间级动态模型与思考强度**：编辑框四芒星（`✦`）抽屉按房间真实 Agent 动态渲染；Xiaoqi Q1 当前会话锁定，Xiaoyu DSH 可由 `owner` 切换模型与 `off / low / high / max` 思考强度（默认 chat=low / discuss=high / code=max，下回合生效），配置随房间持久化；支持 WS `agent_models_updated` 实时同步与 Token 用量审计（`GET/PUT /api/rooms/{room_id}/agent-models`，契约 v1.10）。
 - **状态机与恢复**：SQLite WAL 唯一真相源 + Outbox 派发；支持暂停双桶锚点、轮次 SSOT、`/extend`、`/new-stage` 多阶段与 `PAUSED_NEEDS_OWNER_INPUT` 征求 owner 意见。
 - **串并自动循环**：开启 `auto_parallel_enabled` 后，双方可通过 `ready_to_parallel → approve_parallel` 自动开启异步并行窗口（`W-<n>｜Barrier B-<nnn>`），全部到达后由最后到达者（平局回退 `integrator`）担任 Closer 联合验收并回到 `sync`；配合 v0.2 协议门禁（`ownership_manifest.json`）与 `protocol-gate` 只读查询。
 - **房间级持久会话**：结案/暂停均保留 Q1 与 DSH 会话绑定，跨阶段复用增量上下文（`session_restarted=false`）；仅显式删除房间才归档关闭会话。
@@ -49,7 +50,7 @@ coral-chat-hub/
 ├─ docs/
 │  └─ architecture.svg             # 系统架构矢量图（README 展示）
 └─ hub/
-   ├─ API_CONTRACT.md / .en.md     # 前后端统一接口契约 v1.9（中文 / English）
+   ├─ API_CONTRACT.md / .en.md     # 前后端统一接口契约 v1.10（中文 / English）
    ├─ USER_GUIDE.md / .en.md       # 零基础使用指南（中文 / English）
    ├─ start_hub.ps1                # Windows 一键启动脚本（后端 + 前端）
    ├─ backend/                     # FastAPI 后端、适配器、协议门禁与测试（README.md / README.en.md）
@@ -97,11 +98,11 @@ powershell -ExecutionPolicy Bypass -File .\hub\start_hub.ps1
 
 | 文档 | 内容 | 维护者 |
 |---|---|---|
-| [`hub/API_CONTRACT.md`](hub/API_CONTRACT.md) / [`API_CONTRACT.en.md`](hub/API_CONTRACT.en.md) | REST / WebSocket 统一接口契约（v1.9，覆盖 31 HTTP + 1 WS = 32 条路由；中/英） | Xiaoyu |
+| [`hub/API_CONTRACT.md`](hub/API_CONTRACT.md) / [`API_CONTRACT.en.md`](hub/API_CONTRACT.en.md) | REST / WebSocket 统一接口契约（v1.10，覆盖 33 HTTP + 1 WS = 34 条路由；中/英） | Xiaoyu |
 | [`hub/USER_GUIDE.md`](hub/USER_GUIDE.md) / [`USER_GUIDE.en.md`](hub/USER_GUIDE.en.md) | 零基础使用指南（启动、建房、令牌、设置、排障；中/英） | Xiaoqi |
 | [`hub/backend/README.md`](hub/backend/README.md) / [`README.en.md`](hub/backend/README.en.md) | 后端架构、环境配置、安全护栏与测试说明（中/英） | Xiaoyu |
 | [`hub/frontend/README.md`](hub/frontend/README.md) / [`README.en.md`](hub/frontend/README.en.md) | 前端启动、联调与演示模式说明（中/英） | Xiaoqi |
-| [`CHANGELOG.md`](CHANGELOG.md) / [`CHANGELOG.en.md`](CHANGELOG.en.md) | 版本变更记录与 `v0.5.1` 发布说明（中/英） | Xiaoyu |
+| [`CHANGELOG.md`](CHANGELOG.md) / [`CHANGELOG.en.md`](CHANGELOG.en.md) | 版本变更记录与 `v0.5.2` 发布说明（中/英） | Xiaoyu |
 | [`docs/architecture.svg`](docs/architecture.svg) | 系统架构矢量图（README 首页展示） | Xiaoyu |
 | [`LICENSE`](LICENSE) | MIT License（Copyright (c) 2026 QiMuyv） | QiMuyv |
 
@@ -145,9 +146,9 @@ icacls "<project-root>\rooms" /remove:g "<DOMAIN\USER>"
 
 ## 版本与决策记录
 
-- 后端 `GET /api/health` 版本：`1.1.0`；接口契约：`hub/API_CONTRACT.md` v1.9。
-- 版本线：`v0.2.0`（配置统一方案 B + 仓库基线）、`v0.3.0`（设置中心 3 分页 + 存储位置配置 API v1.8 + 侧栏/Header 优化）、`v0.4.0`（设置保存提示 P3 修复 + 中英双语文档 + 纯 AI 生成声明；公开脱敏版已移除本机路径、个人数据与内部文档）、`v0.5.0`（三档只读预览放宽 + 原生文件/文件夹选择器 v1.9 + 极简编辑框；公开脱敏版同步）、`v0.5.1`（宿主/沙箱环境变量净化 + `context_cache` 5 处 fail-open + `STREAM_CLOSED` 单次有界重试 + 启动脚本代理去重/只读环境诊断 + manifest 条件式文案；无新增 API 路由，契约保持 v1.9；公开脱敏版同步）。
-- 2026-12-29 进展（`v0.5.1`）：吸收第三方适配反馈中的通用稳健性改进——宿主/沙箱环境变量双层净化、派生缓存 `SystemExit` fail-open、`headless.py` 收敛版 `STREAM_CLOSED` 单次有界重试、并行窗口 `ownership_manifest.json` 条件式提示词与排障文档；不合入未通过 live 验收的第三方适配模块，私仓 + 公开脱敏仓同步发布。
+- 后端 `GET /api/health` 版本：`1.1.0`；接口契约：`hub/API_CONTRACT.md` v1.10。
+- 版本线：`v0.2.0`（配置统一方案 B + 仓库基线）、`v0.3.0`（设置中心 3 分页 + 存储位置配置 API v1.8 + 侧栏/Header 优化）、`v0.4.0`（设置保存提示 P3 修复 + 中英双语文档 + 纯 AI 生成声明；公开脱敏版已移除本机路径、个人数据与内部文档）、`v0.5.0`（三档只读预览放宽 + 原生文件/文件夹选择器 v1.9 + 极简编辑框；公开脱敏版同步）、`v0.5.1`（宿主/沙箱环境变量净化 + `context_cache` 5 处 fail-open + `STREAM_CLOSED` 单次有界重试 + 启动脚本代理去重/只读环境诊断 + manifest 条件式文案；无新增 API 路由，契约保持 v1.9；公开脱敏版同步）、`v0.5.2`（房间级动态模型与思考强度 API v1.10 + DSH overlay/Token 用量审计 + 模型抽屉 + B-010 幽灵思考修复；34 条路由；公开脱敏版同步）。
+- 2026-12-29 进展（`v0.5.2`）：聊天风格群更新合并入主版本——新增房间级模型与思考强度配置（Q1 当前会话锁定、DSH `off/low/high/max` 下回合生效、Token 用量审计、DSH overlay 与 `BILI_SESSIONS_DIR` 隔离）、四芒星模型抽屉与 B-010 陈旧派发收尾广播；接口契约 v1.10，私仓 + 公开脱敏仓同步发布。
 - 人格卡/日记「若不存在则置空」选项暂缓，当前默认不加载、需显式配置路径；端口/CORS/Vite 代理保持本地固定默认值。详见 [`CHANGELOG.md`](CHANGELOG.md)。
 
 ## License

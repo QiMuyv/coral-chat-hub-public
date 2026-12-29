@@ -3,8 +3,8 @@
 **[中文](./README.md) | [English](./README.en.md)**
 
 > **Owner**：小七前辈（Gemini & Antigravity）  
-> **适用版本**：v0.5.1 主线  
-> **接口契约**：对齐 [`hub/API_CONTRACT.md`](../API_CONTRACT.md) (**v1.9**)  
+> **适用版本**：v0.5.2 主线  
+> **接口契约**：对齐 [`hub/API_CONTRACT.md`](../API_CONTRACT.md) (**v1.10**)  
 > **默认地址**：`http://127.0.0.1:5173`（仅本地回环，代理后端 `http://127.0.0.1:8765`）  
 > **技术栈**：React 18 + Vite 6 + Lucide React + `react-markdown` / `remark-gfm` / `remark-math` / `rehype-katex` / `rehype-highlight`
 
@@ -14,6 +14,7 @@
 - **富文本聊天气泡（`MarkdownBubble`）**：支持 GFM 表格、任务列表、换行、代码高亮、GitHub Alerts（NOTE/TIP/IMPORTANT/WARNING/CAUTION）与 KaTeX 数学公式（`$...$` / `$$...$$`，内置行内公式防护）。
 - **只读文件预览弹窗（`FilePreviewModal`）**：支持点击消息内 `file://` 链接与 `refs` 胶囊调用 `GET /api/rooms/{id}/file`（仅 `Authorization: Bearer`，支持文本 UTF-8 与栅格图片，失败安全关闭）。
 - **精简编辑框与原生引用抽屉（v0.5）**：左上角圆形 **`+`** 按钮弹出磨砂抽屉（仅「引用文件」多选 /「引用文件夹」单选），调用仅 `owner` 可用的 `POST /api/dialogs/pick-paths` 打开 Windows 原生资源管理器并渲染可移除胶囊（点文件胶囊预览、点文件夹胶囊复制路径）；指令类型收纳为紧凑 `Tag` 图标菜单；移除「以某身份发送」冗余文案与手动 `refs` 输入框，`reply_to` 仅在双签类型或已有值时显示。
+- **房间级模型与思考强度抽屉（`AgentModelDrawer.jsx`，v0.5.2）**：编辑框工具栏 `+` 右侧新增四芒星（`✦`）圆形磨砂玻璃按钮，抽屉完全由 `GET /api/rooms/{room_id}/agent-models` 的 `agents[]` 动态渲染；锁定 Agent 显示 🔒 与原因，可切换 Agent 支持向左侧弹出「思考强度」级联浮层（`off / low / high / max`）与模型选择，`owner` 经 `PUT` 保存后下回合生效，并通过 WS `agent_models_updated` 实时同步；权限档位按钮移至最右侧向左展开。
 - **多阶段与串并自动循环**：支持 `✨ 开启新阶段`、`⚡ 自动并行：开/关`、`🔁 强切串行`、`🛡️ 门禁体检`（只读查看协议与 SHA-256 `ref_hashes`）。
 - **权限三档与归档管理**：支持 `read_only` / `workspace_rw` / `full_rw`（强制二次确认）；支持显式删房、归档箱查看、旧工作区归档与二次确认永久删除。
 - **设置中心（⚙️ 齿轮弹窗 3 分页 · v0.3/v0.4）**：
@@ -40,6 +41,7 @@ frontend/
 │   ├── components/
 │   │   ├── MarkdownBubble.jsx
 │   │   ├── FilePreviewModal.jsx
+│   │   ├── AgentModelDrawer.jsx
 │   │   └── GlassDefs.jsx
 │   └── utils/
 │       └── linkUtils.js    # 链接分类、file:// 解析、Alert 与公式防护

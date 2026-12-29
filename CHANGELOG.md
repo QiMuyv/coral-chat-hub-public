@@ -3,7 +3,22 @@
 [中文](./CHANGELOG.md) | [English](./CHANGELOG.en.md)
 
 > 本仓库采用语义化版本风格的发布说明；内部接口契约版本（`hub/API_CONTRACT.md`）独立编号。  
-> 本文件对应**公开脱敏版**：已移除本机路径、个人数据与内部文档引用，功能与 v0.5.1 一致。
+> 本文件对应**公开脱敏版**：已移除本机路径、个人数据与内部文档引用，功能与 v0.5.2 一致。
+
+## [v0.5.2] - 2026-12-29
+
+### 新增
+- **房间级动态模型与思考强度（API 契约 v1.10，34 条路由）**：新增 `GET /api/rooms/{room_id}/agent-models`（任意合法 Token 只读）与 `PUT /api/rooms/{room_id}/agent-models/{agent_id}`（仅 `owner`）。接口按当前房间真实 Agent 动态返回能力：Xiaoqi Q1 当前会话锁定（`new_session_only`，仅新开会话可切换）；Xiaoyu DSH 可切换模型（来自 `CORAL_DSH_AVAILABLE_MODELS`，默认 `deepseek-flash`）与思考强度 `off / low / high / max`（默认：聊天 `low`、讨论 `high`、编码 `max`），保存后不打断在途回合、下回合生效；配置持久化到 `room_agent_models` 表并随删房级联清理。
+- **DSH `--patch` overlay 与 Token 用量审计**：按 `(provider, model, reasoning_effort)` 预生成完整 YAML overlay 并跟踪 profile 基线 SHA-256；子进程使用 `--profile headless --patch <overlay> --json`，注入 `BILI_SESSIONS_DIR` 隔离 `billion-context` 插件状态；解析 `status/step_end` 的 `usage` 与 `tool_call` 计数写入 `dispatch_completed` 审计的 `token_usage`（含 `configured_model` / `reasoning_effort`）。
+- **模型与思考强度抽屉（`AgentModelDrawer.jsx`）**：编辑框工具栏 `+` 右侧新增四芒星（`✦`）圆形磨砂玻璃按钮，抽屉完全由接口返回的 `agents[]` 动态渲染；锁定 Agent 显示 🔒 与原因，可切换 Agent 支持向左侧弹出「思考强度」级联浮层与模型选择；`owner` 保存后通过 WS `agent_models_updated` 实时同步；权限档位按钮移至最右侧向左展开。
+- **陈旧派发收尾广播（B-010）**：自动派发超时/结果陈旧与房间级陈旧清理在事务提交后统一补发 `dispatch_status` 的 `aborted` 状态，前端同步清除对应思考气泡，消除残留「幽灵思考」提示；新增 `test_stale_dispatch_broadcast.py` 回归测试。
+
+### 变更
+- 接口契约升至 **v1.10**（33 HTTP + 1 WS = 34 条路由），新增 WS 事件 `agent_models_updated` 与 §10 契约说明；侧边栏版本、使用指南与前端文档适用版本升 `v0.5.2`。
+- 公开脱敏版同步 v0.5.2 功能、测试与双语文档，继续移除本机路径、个人数据与内部文档引用。
+
+### 验证
+- 后端全量 `pytest backend/tests xiaoqi_adapter/tests -q`：**213 passed, 1 skipped**；前端 `node --test` 12 pass、`npm run build` 通过；模型/overlay/usage 测试全部 mock 子进程，不调用真实模型，不弹真实 GUI。
 
 ## [v0.5.1] - 2026-12-29
 

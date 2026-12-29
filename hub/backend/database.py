@@ -82,6 +82,16 @@ CREATE TABLE IF NOT EXISTS room_stages (
     PRIMARY KEY (room_id, stage)
 );
 
+CREATE TABLE IF NOT EXISTS room_agent_models (
+    room_id TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+    agent_id TEXT NOT NULL,
+    model TEXT NOT NULL,
+    reasoning_effort TEXT,
+    updated_at TEXT NOT NULL,
+    updated_by TEXT NOT NULL,
+    PRIMARY KEY (room_id, agent_id)
+);
+
 CREATE TABLE IF NOT EXISTS dispatches (
     id TEXT PRIMARY KEY,
     room_id TEXT NOT NULL REFERENCES rooms(id),
@@ -137,6 +147,7 @@ CREATE INDEX IF NOT EXISTS idx_messages_room_seq ON messages(room_id, seq);
 CREATE INDEX IF NOT EXISTS idx_dispatches_room_status ON dispatches(room_id, status);
 CREATE INDEX IF NOT EXISTS idx_reports_room_id ON reports(room_id, id DESC);
 CREATE INDEX IF NOT EXISTS idx_room_stages_room ON room_stages(room_id, stage);
+CREATE INDEX IF NOT EXISTS idx_room_agent_models_room ON room_agent_models(room_id);
 """
 
 

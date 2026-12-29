@@ -668,6 +668,34 @@ class AntigravityQ1Adapter(BaseAdapter):
     def current_config(self) -> Q1BridgeConfig:
         return self._refresh_config(force=False)
 
+    def describe_model_capabilities(
+        self,
+        *,
+        room: dict[str, Any] | None = None,
+        session_meta: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Q1 can only choose model/effort when creating a new conversation."""
+        meta = dict(session_meta or {})
+        model = str(meta.get("resolved_model") or meta.get("model") or "")
+        if not model:
+            try:
+                model = str(self.current_config().model or "")
+            except Exception:
+                model = ""
+        return {
+            "provider": "antigravity_q1",
+            "model": model,
+            "reasoning_effort": None,
+            "default_model": model,
+            "default_reasoning_effort": None,
+            "available_models": [],
+            "available_efforts": [],
+            "can_switch_model": False,
+            "can_switch_effort": False,
+            "apply_scope": "new_session_only",
+            "lock_reason": "Antigravity Q1 仅在新开会话时可指定模型/强度，当前会话不可更改",
+        }
+
     def status(self) -> dict[str, Any]:
         """Authenticated bridge status (backward-compatible with API Contract v1.1+)."""
         cfg = self.current_config()

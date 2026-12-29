@@ -24,6 +24,7 @@
 
 - **Three-party rooms**: `owner` + `xiaoqi` + `xiaoyu` authenticated with local role tokens; `task` rooms close via `ready_to_finish → approved_done` dual sign-off (cross-stage / self-approval hard blocks); `chat` rooms use `burst_limit` waves to control usage and never close accidentally.
 - **Rich chat bubbles**: Markdown / GFM tables / code highlighting / KaTeX math / URL links inside bubbles; clicking `file:///...#Lx-Ly` links or `refs` chips opens a read-only preview modal for local text and raster images (`GET /api/rooms/{id}/file`; all permission modes can preview any non-sensitive local file, while sensitive-file/dir blacklists and size/type limits still apply). The composer `+` drawer can invoke the native file/folder picker (`POST /api/dialogs/pick-paths`, owner only).
+- **Dynamic per-room model & reasoning effort**: the composer's four-point star (`✦`) drawer renders dynamically from the room's real agents; Xiaoqi Q1 is locked in the current session, while Xiaoyu DSH allows `owner` to switch model and `off / low / high / max` effort (defaults chat=low / discuss=high / code=max, effective next turn), persisted per room; supports live WS `agent_models_updated` sync and token-usage audits (`GET/PUT /api/rooms/{room_id}/agent-models`, contract v1.10).
 - **State machine & recovery**: SQLite WAL as single source of truth + Outbox dispatch; pause dual-bucket anchors, turn-count SSOT, `/extend`, `/new-stage` multi-stage flow, and `PAUSED_NEEDS_OWNER_INPUT`.
 - **Automatic sync/parallel loop**: with `auto_parallel_enabled`, both agents can use `ready_to_parallel → approve_parallel` to open an async parallel window (`W-<n> | Barrier B-<nnn>`); after all required agents arrive, the last arriver (tie-break: `integrator`) acts as Closer for joint acceptance and returns to `sync`; backed by the v0.2 protocol gate (`ownership_manifest.json`) and read-only `protocol-gate`.
 - **Room-scoped persistent sessions**: Q1 and DSH session bindings survive completion/pauses and reuse incremental context across stages (`session_restarted=false`); only explicit room deletion archives and closes sessions.
@@ -49,7 +50,7 @@ coral-chat-hub/
 ├─ docs/
 │  └─ architecture.svg             # System architecture diagram (vector)
 └─ hub/
-   ├─ API_CONTRACT.md / .en.md     # Canonical REST/WS API contract v1.9 (Chinese / English)
+   ├─ API_CONTRACT.md / .en.md     # Canonical REST/WS API contract v1.10 (Chinese / English)
    ├─ USER_GUIDE.md / .en.md       # Zero-knowledge user guide (Chinese / English)
    ├─ start_hub.ps1                # Windows one-click launcher (backend + frontend)
    ├─ backend/                     # FastAPI backend, adapters, protocol gate, tests (README.md / README.en.md)
@@ -97,11 +98,11 @@ For detailed steps see [`hub/USER_GUIDE.en.md`](hub/USER_GUIDE.en.md), for API d
 
 | Document | Content | Maintainer |
 |---|---|---|
-| [`hub/API_CONTRACT.md`](hub/API_CONTRACT.md) / [`API_CONTRACT.en.md`](hub/API_CONTRACT.en.md) | Canonical REST / WebSocket API contract (v1.9, 31 HTTP + 1 WS = 32 routes; Chinese / English) | Xiaoyu |
+| [`hub/API_CONTRACT.md`](hub/API_CONTRACT.md) / [`API_CONTRACT.en.md`](hub/API_CONTRACT.en.md) | Canonical REST / WebSocket API contract (v1.10, 33 HTTP + 1 WS = 34 routes; Chinese / English) | Xiaoyu |
 | [`hub/USER_GUIDE.md`](hub/USER_GUIDE.md) / [`USER_GUIDE.en.md`](hub/USER_GUIDE.en.md) | Zero-knowledge user guide (startup, rooms, tokens, settings, troubleshooting; Chinese / English) | Xiaoqi |
 | [`hub/backend/README.md`](hub/backend/README.md) / [`README.en.md`](hub/backend/README.en.md) | Backend architecture, environment config, guardrails and tests (Chinese / English) | Xiaoyu |
 | [`hub/frontend/README.md`](hub/frontend/README.md) / [`README.en.md`](hub/frontend/README.en.md) | Frontend startup, integration and demo mode (Chinese / English) | Xiaoqi |
-| [`CHANGELOG.md`](CHANGELOG.md) / [`CHANGELOG.en.md`](CHANGELOG.en.md) | Release notes and `v0.5.1` highlights (Chinese / English) | Xiaoyu |
+| [`CHANGELOG.md`](CHANGELOG.md) / [`CHANGELOG.en.md`](CHANGELOG.en.md) | Release notes and `v0.5.2` highlights (Chinese / English) | Xiaoyu |
 | [`docs/architecture.svg`](docs/architecture.svg) | System architecture diagram (vector, embedded in README) | Xiaoyu |
 | [`LICENSE`](LICENSE) | MIT License (Copyright (c) 2026 QiMuyv) | QiMuyv |
 
@@ -145,9 +146,9 @@ No application code changes are required; existing and newly created room worksp
 
 ## Version & Decision Record
 
-- Backend `GET /api/health` version: `1.1.0`; API contract: `hub/API_CONTRACT.md` v1.9.
-- Version line: `v0.2.0` (Plan B config unification + repository baseline), `v0.3.0` (3-tab Settings center + storage-paths config API v1.8 + sidebar/header polish), `v0.4.0` (P3 save-notice fix + bilingual docs + pure-AI statement; this public edition removes local paths, personal data, and internal documents), `v0.5.0` (all-mode read-only preview relaxation + native file/folder picker v1.9 + minimal composer; sanitized public edition synced), `v0.5.1` (host/sandbox env scrubbing + 5-site `context_cache` fail-open + bounded `STREAM_CLOSED` retry + launcher proxy dedupe/read-only env diagnostics + conditional manifest wording; no new API routes, contract stays v1.9; sanitized public edition synced).
-- 2026-12-29 progress (`v0.5.1`): absorbed generic robustness improvements from third-party adaptation feedback — two-layer host/sandbox env scrubbing, derived-cache `SystemExit` fail-open, narrowed single bounded `STREAM_CLOSED` retry in `headless.py`, conditional parallel-window `ownership_manifest.json` prompt wording, and troubleshooting docs; unverified third-party adapter modules were not merged; private + sanitized public repositories synced.
+- Backend `GET /api/health` version: `1.1.0`; API contract: `hub/API_CONTRACT.md` v1.10.
+- Version line: `v0.2.0` (Plan B config unification + repository baseline), `v0.3.0` (3-tab Settings center + storage-paths config API v1.8 + sidebar/header polish), `v0.4.0` (P3 save-notice fix + bilingual docs + pure-AI statement; this public edition removes local paths, personal data, and internal documents), `v0.5.0` (all-mode read-only preview relaxation + native file/folder picker v1.9 + minimal composer; sanitized public edition synced), `v0.5.1` (host/sandbox env scrubbing + 5-site `context_cache` fail-open + bounded `STREAM_CLOSED` retry + launcher proxy dedupe/read-only env diagnostics + conditional manifest wording; no new API routes, contract stays v1.9; sanitized public edition synced), `v0.5.2` (dynamic per-room model/effort API v1.10 + DSH overlays/token-usage audits + model drawer + B-010 ghost-thinking fix; 34 routes; sanitized public edition synced).
+- 2026-12-29 progress (`v0.5.2`): merged chat-style room updates into the mainline — per-room model/effort settings (Q1 locked for the current session, DSH `off/low/high/max` effective next turn, token-usage audits, DSH overlays and `BILI_SESSIONS_DIR` isolation), four-point star model drawer and B-010 stale-dispatch cleanup broadcasts; API contract v1.10; private + sanitized public repositories synced.
 - The optional "empty when persona/diary file is missing" switch remains deferred; by default no persona/diary files are loaded unless explicitly configured via env vars. Ports/CORS/Vite proxy remain fixed local defaults. See [`CHANGELOG.md`](CHANGELOG.md) for details.
 
 ## License

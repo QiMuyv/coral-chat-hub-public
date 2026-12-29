@@ -12,6 +12,7 @@ DEEPSEEK_API_KEY is only ever passed in the child environment, never logged.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 import re
@@ -19,11 +20,12 @@ import shutil
 import subprocess
 import time
 from pathlib import Path
+from typing import Any
 
 from ..config import scrub_sandbox_runtime_env
 from ..process_utils import kill_process_tree
 from ..turns import normalize_permission_mode, VALID_PERMISSION_MODES
-from ..util import now_iso, redact
+from ..util import atomic_write_text, now_iso, redact
 from .base import (
     AdapterError,
     AdapterProtocolError,
@@ -32,6 +34,21 @@ from .base import (
     BaseAdapter,
     DispatchContext,
     DispatchResult,
+)
+
+VALID_REASONING_EFFORTS = ("off", "low", "high", "max")
+DEFAULT_DSH_PROVIDER = "deepseek-official"
+DEFAULT_DSH_MODEL = "deepseek-flash"
+DEFAULT_DSH_REASONING_EFFORT = "max"
+DEFAULT_DSH_AVAILABLE_MODELS = ("deepseek-flash",)
+_MODEL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$")
+_USAGE_INT_KEYS = (
+    "inputTokens",
+    "outputTokens",
+    "totalTokens",
+    "cacheReadTokens",
+    "cacheWriteTokens",
+    "reasoningTokens",
 )
 
 
@@ -52,6 +69,9 @@ def parse_headless_ndjson(stdout: str) -> dict:
     session_id = None
     final_event = None
     events = []
+    usage: dict[str, int] = {}
+    usage_steps = 0
+    tool_calls = 0
     for lineno, raw in enumerate(stdout.splitlines(), 1):
         line = raw.strip()
         if not line:
@@ -70,7 +90,24 @@ def parse_headless_ndjson(stdout: str) -> dict:
                 session_id = sid
         elif kind == "final":
             final_event = event
-    return {"session_id": session_id, "final": final_event, "events": events}
+        elif kind == "tool_call":
+            tool_calls += 1
+        elif kind == "status" and event.get("phase") == "step_end":
+            raw_usage = event.get("usage")
+            if isinstance(raw_usage, dict):
+                usage_steps += 1
+                for key in _USAGE_INT_KEYS:
+                    value = raw_usage.get(key)
+                    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+                        usage[key] = usage.get(key, 0) + value
+    return {
+        "session_id": session_id,
+        "final": final_event,
+        "events": events,
+        "usage": usage,
+        "usage_steps": usage_steps,
+        "tool_calls": tool_calls,
+    }
 
 
 TRANSIENT_STREAM_RETRY_DELAY_SEC = 2.0
@@ -88,14 +125,162 @@ class HeadlessCliAdapter(BaseAdapter):
         rooms_dir: Path | str,
         command: list[str] | None = None,
         extra_env: dict[str, str] | None = None,
+        available_models: list[str] | None = None,
     ):
         self.api_key = (api_key or "").strip()
         self.dsh_home = Path(dsh_home)
         self.rooms_dir = Path(rooms_dir)
         self._explicit_command = list(command) if command else None
         self.extra_env = dict(extra_env or {})
+        raw_models = available_models if available_models is not None else list(DEFAULT_DSH_AVAILABLE_MODELS)
+        self.available_models: list[str] = []
+        for item in raw_models:
+            if isinstance(item, str) and _MODEL_ID_RE.fullmatch(item.strip()) and item.strip() not in self.available_models:
+                self.available_models.append(item.strip())
+        if not self.available_models:
+            self.available_models = list(DEFAULT_DSH_AVAILABLE_MODELS)
         self._command_cache: tuple[list[str] | None, dict[str, str], str] | None = None
         self._procs: dict[str, asyncio.subprocess.Process] = {}
+
+    def _read_profile_baseline(self) -> tuple[str, str, str, str]:
+        """Read provider/model/effort baseline from the headless profile patch.
+
+        Returns (provider, model, reasoning_effort, sha256). Malformed or missing
+        files fall back to safe defaults; values are validated before use.
+        """
+        profile_path = self.dsh_home / "profiles" / "headless" / "cordis.patch.yml"
+        raw = ""
+        digest = ""
+        try:
+            raw = profile_path.read_text(encoding="utf-8-sig", errors="replace")
+            digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+        except OSError:
+            raw = ""
+        provider = DEFAULT_DSH_PROVIDER
+        model = DEFAULT_DSH_MODEL
+        effort = DEFAULT_DSH_REASONING_EFFORT
+        in_block = False
+        for line in raw.splitlines():
+            stripped = line.strip()
+            if re.match(r"^-\s*id:\s*['\"]?agent-default-model['\"]?\s*$", stripped):
+                in_block = True
+                continue
+            if in_block and re.match(r"^-\s*id:", stripped):
+                break
+            if not in_block:
+                continue
+            match = re.match(r"^(provider|model|reasoningEffort):\s*(.+?)\s*$", stripped)
+            if not match:
+                continue
+            key = match.group(1)
+            value = match.group(2).split("#", 1)[0].strip().strip("'\"")
+            if key == "provider" and _MODEL_ID_RE.fullmatch(value):
+                provider = value
+            elif key == "model" and _MODEL_ID_RE.fullmatch(value):
+                model = value
+            elif key == "reasoningEffort" and value in VALID_REASONING_EFFORTS:
+                effort = value
+        return provider, model, effort, digest
+
+    def describe_model_capabilities(
+        self,
+        *,
+        room: dict[str, Any] | None = None,
+        session_meta: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        provider, model, effort, _digest = self._read_profile_baseline()
+        models: list[str] = []
+        for item in [*self.available_models, model]:
+            if isinstance(item, str) and _MODEL_ID_RE.fullmatch(item) and item not in models:
+                models.append(item)
+        return {
+            "provider": provider,
+            "model": model,
+            "reasoning_effort": effort,
+            "default_model": model,
+            "default_reasoning_effort": effort,
+            "available_models": models,
+            "available_efforts": list(VALID_REASONING_EFFORTS),
+            "can_switch_model": True,
+            "can_switch_effort": True,
+            "apply_scope": "next_turn",
+            "lock_reason": None,
+        }
+
+    def ensure_reasoning_overlay(self, model: str, effort: str) -> Path:
+        """Create/reuse a complete DSH --patch overlay for one model+effort pair.
+
+        DSH patch config blocks replace (not deep-merge) the target config, so
+        the overlay must always spell out provider + model + reasoningEffort.
+        Overlay files live under DSH_HOME/overlays and contain no secrets.
+        """
+        provider, base_model, base_effort, digest = self._read_profile_baseline()
+        allowed_models = {base_model, *self.available_models}
+        if not isinstance(model, str) or not _MODEL_ID_RE.fullmatch(model) or model not in allowed_models:
+            raise AdapterProtocolError(f"unsupported DSH model: {model!r}")
+        if effort not in VALID_REASONING_EFFORTS:
+            raise AdapterProtocolError(f"unsupported DSH reasoning effort: {effort!r}")
+        overlays_dir = self.dsh_home / "overlays"
+        overlays_dir.mkdir(parents=True, exist_ok=True)
+        meta_path = overlays_dir / "_baseline.json"
+        baseline_changed = True
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            baseline_changed = not (
+                isinstance(meta, dict)
+                and meta.get("profile_sha256") == digest
+                and meta.get("provider") == provider
+            )
+        except (OSError, ValueError):
+            baseline_changed = True
+        if baseline_changed and overlays_dir.is_dir():
+            for old in overlays_dir.glob("*.yml"):
+                try:
+                    if old.is_file() and not old.is_symlink():
+                        old.unlink()
+                except OSError:
+                    pass
+        safe_model = re.sub(r"[^A-Za-z0-9._-]", "_", model)
+        overlay_path = overlays_dir / f"{safe_model}__{effort}.yml"
+        content = (
+            "# Generated by Coral Chat Hub — per-dispatch DSH model overlay.\n"
+            "- id: agent-default-model\n"
+            "  name: \"@deepseek-ai/dsh-agent-default-model\"\n"
+            "  config:\n"
+            f"    provider: {provider}\n"
+            f"    model: {model}\n"
+            f"    reasoningEffort: {effort}\n"
+        )
+        atomic_write_text(overlay_path, content)
+        meta_payload = {
+            "profile_sha256": digest,
+            "provider": provider,
+            "default_model": base_model,
+            "default_reasoning_effort": base_effort,
+            "available_models": list(self.available_models),
+        }
+        try:
+            atomic_write_text(meta_path, json.dumps(meta_payload, ensure_ascii=False, indent=2))
+        except OSError:
+            pass
+        return overlay_path
+
+    def _effective_model_settings(self, ctx: DispatchContext) -> tuple[str, str, Path | None]:
+        _provider, base_model, base_effort, _digest = self._read_profile_baseline()
+        raw_model = getattr(ctx, "model", None)
+        raw_effort = getattr(ctx, "reasoning_effort", None)
+        model = raw_model.strip() if isinstance(raw_model, str) and raw_model.strip() else base_model
+        effort = raw_effort.strip() if isinstance(raw_effort, str) and raw_effort.strip() else base_effort
+        if not _MODEL_ID_RE.fullmatch(model):
+            raise AdapterProtocolError("unsupported DSH model value")
+        if model not in {base_model, *self.available_models}:
+            raise AdapterProtocolError(f"unsupported DSH model: {model}")
+        if effort not in VALID_REASONING_EFFORTS:
+            raise AdapterProtocolError(f"unsupported DSH reasoning effort: {effort}")
+        overlay = None
+        if model != base_model or effort != base_effort:
+            overlay = self.ensure_reasoning_overlay(model, effort)
+        return model, effort, overlay
 
     def _resolve_command(self) -> tuple[list[str] | None, dict[str, str], str]:
         if self._command_cache is not None:
@@ -160,6 +345,12 @@ class HeadlessCliAdapter(BaseAdapter):
             env.pop(key, None)
         env["DSH_HOME"] = str(self.dsh_home)
         env["DEEPSEEK_API_KEY"] = self.api_key
+        # Keep billion-context's session/SQLite state isolated from the desktop
+        # DSH profile instance when the plugin is installed in the Hub's
+        # headless profile (single-machine multi-installation guidance).
+        env["BILI_SESSIONS_DIR"] = str(
+            (self.dsh_home / "billion_context_sessions").resolve(strict=False)
+        )
         env.setdefault("PYTHONIOENCODING", "utf-8")
         env["PYTHONUTF8"] = "1"
         env.update(resolution_env)
@@ -280,8 +471,12 @@ class HeadlessCliAdapter(BaseAdapter):
         prompt_text: str,
         session_id: str | None,
         timeout_sec: float,
+        overlay_path: Path | None = None,
     ) -> tuple[int, str, str]:
-        args = list(base_cmd) + ["--profile", "headless", "--json"]
+        args = list(base_cmd) + ["--profile", "headless"]
+        if overlay_path is not None:
+            args.extend(["--patch", str(overlay_path)])
+        args.append("--json")
         if session_id:
             args.extend(["--session-id", session_id])
         args.extend(["--permission-mode", cli_permission, "--approval-policy", "never", "-"])
@@ -365,6 +560,7 @@ class HeadlessCliAdapter(BaseAdapter):
         env = self._build_env(resolution_env)
         prompt_res = self._build_prompt_result(ctx)
         requested_sid = ctx.trigger_session_id if isinstance(ctx.trigger_session_id, str) and ctx.trigger_session_id.strip() else None
+        effective_model, effective_effort, overlay_path = self._effective_model_settings(ctx)
         retried_invalid_session = False
         retried_transient_stream = False
         session_restarted = False
@@ -380,6 +576,7 @@ class HeadlessCliAdapter(BaseAdapter):
                 prompt_text=prompt_res.prompt,
                 session_id=requested_sid,
                 timeout_sec=remaining,
+                overlay_path=overlay_path,
             )
             if rc != 0:
                 if requested_sid and not retried_invalid_session and self._is_invalid_session_error(stdout, stderr):
@@ -441,6 +638,8 @@ class HeadlessCliAdapter(BaseAdapter):
         note_parts = [f"{note}; control_parsed={structured.control_parsed}"]
         if structured.downgrade_reason:
             note_parts.append(structured.downgrade_reason)
+        note_parts.append(f"model={effective_model}")
+        note_parts.append(f"effort={effective_effort}")
         note_parts.append(permission_note)
         if retried_transient_stream:
             note_parts.append("transient_stream_retry=true")
@@ -459,6 +658,11 @@ class HeadlessCliAdapter(BaseAdapter):
             "archived": False,
             "created_at": str(existing_meta.get("created_at")) if keep_created else now_iso(),
         }
+        usage_payload: dict[str, Any] = dict(parsed.get("usage") or {})
+        if parsed.get("usage_steps"):
+            usage_payload["steps"] = int(parsed["usage_steps"])
+        if parsed.get("tool_calls"):
+            usage_payload["tool_calls"] = int(parsed["tool_calls"])
         return DispatchResult(
             kind=structured.kind,
             content=structured.content,
@@ -477,7 +681,10 @@ class HeadlessCliAdapter(BaseAdapter):
             window_size=int(prompt_res.window_size),
             cache_latest_seq=int(prompt_res.cache_latest_seq),
             resolved_model="",
+            model=effective_model,
             parallel_spec=getattr(structured, "parallel_spec", None),
+            reasoning_effort=effective_effort,
+            usage=usage_payload,
         )
 
     async def cancel(self, dispatch_id: str) -> None:

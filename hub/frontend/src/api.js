@@ -54,6 +54,13 @@ export const CoralAPI = {
   me: (token) => request('/api/me', { token }),
   listRooms: (token) => request('/api/rooms', { token }),
   getRoom: (roomId, token) => request(`/api/rooms/${encodeURIComponent(roomId)}`, { token }),
+  getRoomAgentModels: (roomId, token) =>
+    request(`/api/rooms/${encodeURIComponent(roomId)}/agent-models`, { token }),
+  updateRoomAgentModel: (roomId, agentId, payload, ownerToken) =>
+    request(
+      `/api/rooms/${encodeURIComponent(roomId)}/agent-models/${encodeURIComponent(agentId)}`,
+      { method: 'PUT', token: ownerToken, body: payload }
+    ),
   listMessages: (roomId, token, afterSeq = 0, limit = 200) =>
     request(`/api/rooms/${encodeURIComponent(roomId)}/messages?after_seq=${afterSeq}&limit=${limit}`, { token }),
   listMessagesTail: (roomId, token, limit = 30) => {
@@ -332,6 +339,50 @@ export const DEMO_MESSAGES = [
     created_at: '2026-12-25T12:03:20+08:00',
   },
 ];
+
+export const DEMO_AGENT_MODELS = {
+  room_id: 'R-20261225-DEMO',
+  agents: [
+    {
+      agent_id: 'xiaoqi',
+      display_name: '小七',
+      adapter: 'antigravity_q1',
+      provider: 'antigravity_q1',
+      model: 'gemini-helium-tiered-xhigh',
+      reasoning_effort: null,
+      default_model: 'gemini-helium-tiered-xhigh',
+      default_reasoning_effort: null,
+      available_models: [],
+      available_efforts: [],
+      can_switch_model: false,
+      can_switch_effort: false,
+      editable: false,
+      locked: true,
+      lock_reason: 'Antigravity Q1 仅在新开会话时可指定模型/强度，当前会话不可更改',
+      apply_scope: 'new_session_only',
+      source: 'default',
+    },
+    {
+      agent_id: 'xiaoyu',
+      display_name: '小雨',
+      adapter: 'headless',
+      provider: 'deepseek-official',
+      model: 'deepseek-flash',
+      reasoning_effort: 'high',
+      default_model: 'deepseek-flash',
+      default_reasoning_effort: 'high',
+      available_models: ['deepseek-flash'],
+      available_efforts: ['off', 'low', 'high', 'max'],
+      can_switch_model: true,
+      can_switch_effort: true,
+      editable: true,
+      locked: false,
+      lock_reason: null,
+      apply_scope: 'next_turn',
+      source: 'default',
+    },
+  ],
+};
 
 export const DEMO_REPORT = {
   room_id: 'R-20261225-DEMO',

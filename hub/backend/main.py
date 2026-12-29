@@ -157,6 +157,12 @@ class WriteScopeUpdate(BaseModel):
     write_scope: list[str] = Field(default_factory=list)
 
 
+class AgentModelUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    model: str | None = Field(default=None, max_length=80)
+    reasoning_effort: str | None = Field(default=None, max_length=40)
+
+
 class ConfigPathsUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     set: dict[str, str] = Field(default_factory=dict)
@@ -326,6 +332,22 @@ def create_app(
     @app.get("/api/rooms/{room_id}")
     async def get_room(room_id: str, request: Request, role: Annotated[str, Depends(get_role)]):
         return request.app.state.service.get_room(role, room_id)
+
+    @app.get("/api/rooms/{room_id}/agent-models")
+    async def get_room_agent_models(room_id: str, request: Request, role: Annotated[str, Depends(get_role)]):
+        return request.app.state.service.list_room_agent_models(role, room_id)
+
+    @app.put("/api/rooms/{room_id}/agent-models/{agent_id}")
+    async def update_room_agent_model(
+        room_id: str,
+        agent_id: str,
+        payload: AgentModelUpdate,
+        request: Request,
+        _owner: Annotated[str, Depends(require_owner)],
+    ):
+        return await request.app.state.service.update_room_agent_model(
+            "owner", room_id, agent_id, payload.model_dump(exclude_none=True)
+        )
 
     @app.get("/api/rooms/{room_id}/file")
     async def get_room_file(

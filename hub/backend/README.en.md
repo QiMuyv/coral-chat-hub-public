@@ -3,8 +3,8 @@
 [中文](./README.md) | [English](./README.en.md)
 
 > Owner: Xiaoyu (DeepSeek Harness adapter) | Reviewer / Frontend: Xiaoqi (Antigravity & frontend)  
-> API contract: [`hub/API_CONTRACT.md`](../API_CONTRACT.en.md) (v1.9, backward compatible with v1.0–v1.8; v1.6 completed parallel/gate contracts, v1.7 added `/api/health.paths`, v1.8 added owner-only storage path configuration `GET/PUT /api/config/paths`, v1.9 added owner-only native file/folder picker `POST /api/dialogs/pick-paths`)  
-> Status: Phase 1–3.3 core capabilities are all implemented (dual-sign state machine, free chat rooms, scoped write permissions, Q1 reconnect self-healing, room-scoped persistent sessions, sync/parallel loop + protocol gate, rich chat bubbles and read-only file preview); Plan B config unification, the v0.3 storage-path configuration API, the v0.4 all-mode read-only preview relaxation, the v1.9 native picker, and v0.5.1 host/sandbox env scrubbing, derived-cache fail-open, bounded `STREAM_CLOSED` retry, launcher proxy dedupe/read-only diagnostics, and conditional manifest wording are implemented: in-config `CORAL_HUB_DIR` redirection, read-only `/api/health.paths`, `start_hub.ps1` three `.env` candidates + `CORAL_HUB_DATA_DIR` parsing, full `.env.example` template, owner-only 6-path read/write with targeted atomic rewrite, `native_picker.py`, and `scrub_sandbox_runtime_env()`; see §5 for tests.
+> API contract: [`hub/API_CONTRACT.md`](../API_CONTRACT.en.md) (v1.10, backward compatible with v1.0–v1.9; v1.6 completed parallel/gate contracts, v1.7 added `/api/health.paths`, v1.8 added owner-only storage path configuration `GET/PUT /api/config/paths`, v1.9 added owner-only native file/folder picker `POST /api/dialogs/pick-paths`, v1.10 added per-room `GET/PUT /api/rooms/{room_id}/agent-models...` dynamic model & reasoning effort)  
+> Status: Phase 1–3.3 core capabilities are all implemented (dual-sign state machine, free chat rooms, scoped write permissions, Q1 reconnect self-healing, room-scoped persistent sessions, sync/parallel loop + protocol gate, rich chat bubbles and read-only file preview); Plan B config unification, the v0.3 storage-path configuration API, the v0.4 all-mode read-only preview relaxation, the v1.9 native picker, v0.5.1 host/sandbox env scrubbing, derived-cache fail-open, bounded `STREAM_CLOSED` retry, launcher proxy dedupe/read-only diagnostics, and conditional manifest wording, plus v0.5.2 per-room model/effort API, DSH `--patch` overlays, token-usage audits, `BILI_SESSIONS_DIR` isolation and B-010 stale-dispatch cleanup broadcasts are implemented: in-config `CORAL_HUB_DIR` redirection, read-only `/api/health.paths`, `start_hub.ps1` three `.env` candidates + `CORAL_HUB_DATA_DIR` parsing, full `.env.example` template, owner-only 6-path read/write with targeted atomic rewrite, `native_picker.py`, and `scrub_sandbox_runtime_env()`; see §5 for tests.
 
 A pure-local (`127.0.0.1` only) FastAPI backend: SQLite WAL single source of truth, transactional state machine, Outbox dispatch, `MockAdapter`, `ManualAdapter`, official DSH `HeadlessCliAdapter` (`DEEPSEEK_API_KEY` + `coral-control` structured dual sign-off), Antigravity Q1 `AntigravityQ1Adapter` (hot-refresh Q1 bridge), write-scope approvals, realtime WebSocket broadcast, and one-way Markdown export on completion/pause.
 
@@ -40,7 +40,7 @@ hub/
 │  │  └─ headless.py                # official DSH Headless CLI (NDJSON parse/resume/timeout kill/secret redaction)
 │  ├─ requirements.txt
 │  ├─ .env.example
-│  └─ tests/                        # automated tests & smoke scripts using isolated TestClient / temp dirs / fake CLI
+│  └─ tests/                        # automated tests & smoke scripts using isolated TestClient / temp dirs / fake CLI (incl. test_agent_models.py / test_stale_dispatch_broadcast.py)
 └─ data/                            # runtime data (untracked): coral_hub.db*, tokens.local.json, q1_bridge.local.json, context_cache, dsh_home
 ```
 
@@ -227,6 +227,13 @@ Strictly aligned with [`hub/API_CONTRACT.md`](../API_CONTRACT.en.md):
 - **Single bounded `STREAM_CLOSED` retry**: only when `rc != 0`, there is no valid `final.text`, and the error matches exactly (`STREAM_CLOSED` / `stream ended before message_stop` / structured `TRANSPORT` error code) does the adapter retry once with the same `session_id`; remaining deadline is checked before the 2s wait and `backend_note` records `transient_stream_retry=true`. Caveat: if the failed turn already executed side-effecting tool calls, re-sending may repeat them; the root fix belongs in DSH's provider retry policy.
 - **Tests**: 5 `test_runtime_env_sanitization.py` tests, 4 fail-open tests in `test_context_cache.py`, 5 retry tests in `test_headless_adapter.py`; `test_start_hub_config.py` covers launcher scrubbing, proxy deduplication, and diagnostics redaction under both PowerShell 5.1 and 7.
 
+### 4.8 Dynamic per-room model & reasoning effort (v1.10 / v0.5.2)
+
+- **API**: `GET /api/rooms/{room_id}/agent-models` (readable by any valid token) returns `{"room_id", "agents": [...]}` with `agent_id / display_name / adapter / provider / model / reasoning_effort / default_model / default_reasoning_effort / available_models / available_efforts / can_switch_model / can_switch_effort / editable / locked / lock_reason / apply_scope / source`; `PUT /api/rooms/{room_id}/agent-models/{agent_id}` (`owner` only, `extra="forbid"`, at least one field) validates against capability allow-lists and persists overrides in `room_agent_models`; locked agents (e.g. Q1 `new_session_only`) return `409`, invalid values/unknown fields/empty payload `422`, unknown agents `404`.
+- **Defaults and capabilities**: Q1 `antigravity_q1` is locked in the current session (model/effort only selectable on new sessions); DSH `headless` switches `available_models` (from `CORAL_DSH_AVAILABLE_MODELS`, default `["deepseek-flash"]`) and `off / low / high / max`, `apply_scope="next_turn"`, defaults `chat=low`, `task/discuss=high`, `task/code=max`; updates never interrupt in-flight turns and apply to the next dispatch.
+- **DSH overlays and state isolation**: pre-generates complete `(provider, model, reasoning_effort)` YAML under `<dsh_home>/overlays/` with a SHA-256 baseline of `profiles/headless/cordis.patch.yml`; baseline changes regenerate and clean stale overlays; child command receives `--profile headless --patch <overlay> --json`; injects `BILI_SESSIONS_DIR=<DSH_HOME>/billion_context_sessions` to isolate the `billion-context` plugin state.
+- **Audit and broadcast**: updates write `agent_model_updated` audits and broadcast WS `agent_models_updated`; DSH `status/step_end` `usage` sums and `tool_call` counts are written to `dispatch_completed` audits' `token_usage` (with `configured_model` / `reasoning_effort`). `test_agent_models.py` mocks child processes and never calls a real model; B-010 stale-dispatch cleanup is covered by `test_stale_dispatch_broadcast.py` (broadcast `dispatch_status aborted` after commit across auto timeout and room-level stale cleanup paths).
+
 ---
 
 ## 5. Automated Tests & Smoke
@@ -249,8 +256,9 @@ Coverage:
 - **Settings & storage paths**: owner-only auth, source/locked/pending, fullwidth colon + DSH JSON line/BOM/CRLF preservation, cross-file reset, noop/confirm, path validation, no hot switch;
 - **Native path picker (v1.9)**: owner-only auth 401/403, mode/unknown fields/`initial_dir` 422, files/folder/cancel/Chinese paths, busy lock 409 and release, bad result/child failure 503, timeout 504 process-tree kill (all mocked; never opens a real GUI).
 - **Host sandbox & stream hardening (v0.5.1)**: 5 runtime-env scrubbing tests, 4 `context_cache` fail-open tests, 5 narrowed `STREAM_CLOSED` retry tests, and 15 `start_hub.ps1` dual-shell tests for env scrubbing/proxy dedupe/diagnostics redaction.
+- **Dynamic models & stale dispatch (v0.5.2)**: room model/effort defaults, locked agents, authorization/validation errors, persistence and room cascade, DSH `--patch` overlay baseline and child args, `BILI_SESSIONS_DIR` injection, token-usage audit and WS broadcast; B-010 auto/manual stale-dispatch `aborted` broadcast and frontend thinking-pill cleanup regression tests.
 
-Full result: **206 passed, 1 skipped** (including 10 native-picker tests, all mocking the subprocess boundary and never opening a real dialog).
+Full result: **213 passed, 1 skipped** (including 10 native-picker tests, all mocking the subprocess boundary and never opening a real dialog).
 
 Real uvicorn + WebSocket smoke:
 

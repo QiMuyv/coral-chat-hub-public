@@ -33,6 +33,7 @@ TRACKED_ENV_KEYS: frozenset[str] = frozenset(STORAGE_ENV_KEY.values()) | frozens
     {
         "CORAL_HUB_DIR",
         "CORAL_DSH_COMMAND",
+        "CORAL_DSH_AVAILABLE_MODELS",
         "DEEPSEEK_API_KEY",
         "CORAL_DISCUSS_TIMEOUT",
         "CORAL_CODE_TIMEOUT",
@@ -185,6 +186,7 @@ class Settings:
     dsh_home: Path
     api_key: str = ""
     dsh_cli_command: list[str] | None = None
+    dsh_available_models: list[str] = field(default_factory=lambda: ["deepseek-flash"])
     default_discuss_timeout: int = 600
     default_code_timeout: int = 1200
     max_turns_limit: int = 50
@@ -214,6 +216,7 @@ class Settings:
         *,
         api_key: str = "test-deepseek-key-not-a-real-secret",
         dsh_cli_command: list[str] | None = None,
+        dsh_available_models: list[str] | None = None,
         default_discuss_timeout: int = 600,
         default_code_timeout: int = 1200,
     ) -> "Settings":
@@ -227,6 +230,7 @@ class Settings:
             dsh_home=data_dir / "dsh_home",
             api_key=api_key,
             dsh_cli_command=dsh_cli_command,
+            dsh_available_models=list(dsh_available_models) if dsh_available_models is not None else ["deepseek-flash"],
             default_discuss_timeout=default_discuss_timeout,
             default_code_timeout=default_code_timeout,
             archive_dir=root / "archive",
@@ -271,6 +275,24 @@ class Settings:
                     raise ValueError("not a JSON string list")
             except Exception:
                 command = shlex.split(raw_cmd, posix=False)
+        dsh_models = ["deepseek-flash"]
+        raw_models = os.environ.get("CORAL_DSH_AVAILABLE_MODELS", "").strip()
+        if raw_models:
+            parsed_models: object = None
+            try:
+                parsed_models = json.loads(raw_models)
+            except Exception:
+                parsed_models = None
+            if (
+                isinstance(parsed_models, list)
+                and parsed_models
+                and all(isinstance(x, str) and x.strip() for x in parsed_models)
+            ):
+                dsh_models = [x.strip() for x in parsed_models]
+            else:
+                fallback_models = [x.strip() for x in raw_models.split(",") if x.strip()]
+                if fallback_models:
+                    dsh_models = fallback_models
         return cls(
             hub_dir=hub_dir,
             data_dir=data_dir,
@@ -279,6 +301,7 @@ class Settings:
             dsh_home=dsh_home,
             api_key=api_key,
             dsh_cli_command=command,
+            dsh_available_models=dsh_models,
             default_discuss_timeout=int(os.environ.get("CORAL_DISCUSS_TIMEOUT", "600")),
             default_code_timeout=int(os.environ.get("CORAL_CODE_TIMEOUT", "1200")),
             archive_dir=Path(os.environ.get("CORAL_HUB_ARCHIVE_DIR", str(root / "archive"))),

@@ -156,6 +156,9 @@ def test_command_resolution_bundled_cli_fallback_and_env_isolation(tmp_path, mon
     child_env = adapter._build_env(env)
     assert child_env["ELECTRON_RUN_AS_NODE"] == "1"
     assert child_env["DSH_HOME"] == str(tmp_path / "dsh_home")
+    assert child_env["BILI_SESSIONS_DIR"] == str(
+        (tmp_path / "dsh_home" / "billion_context_sessions").resolve(strict=False)
+    )
     assert child_env["DEEPSEEK_API_KEY"] == "unit-test-key"
     assert "DSH_PROFILE" not in child_env and "DSH_WEB_URL" not in child_env
 
