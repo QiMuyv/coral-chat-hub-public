@@ -3,8 +3,8 @@
 **[中文](./README.md) | [English](./README.en.md)**
 
 > **Owner**：小七前辈（Gemini & Antigravity）  
-> **适用版本**：v0.5.2 主线  
-> **接口契约**：对齐 [`hub/API_CONTRACT.md`](../API_CONTRACT.md) (**v1.10**)  
+> **适用版本**：v0.6.0 主线  
+> **接口契约**：对齐 [`hub/API_CONTRACT.md`](../API_CONTRACT.md) (**v1.11**)  
 > **默认地址**：`http://127.0.0.1:5173`（仅本地回环，代理后端 `http://127.0.0.1:8765`）  
 > **技术栈**：React 18 + Vite 6 + Lucide React + `react-markdown` / `remark-gfm` / `remark-math` / `rehype-katex` / `rehype-highlight`
 
@@ -15,6 +15,7 @@
 - **只读文件预览弹窗（`FilePreviewModal`）**：支持点击消息内 `file://` 链接与 `refs` 胶囊调用 `GET /api/rooms/{id}/file`（仅 `Authorization: Bearer`，支持文本 UTF-8 与栅格图片，失败安全关闭）。
 - **精简编辑框与原生引用抽屉（v0.5）**：左上角圆形 **`+`** 按钮弹出磨砂抽屉（仅「引用文件」多选 /「引用文件夹」单选），调用仅 `owner` 可用的 `POST /api/dialogs/pick-paths` 打开 Windows 原生资源管理器并渲染可移除胶囊（点文件胶囊预览、点文件夹胶囊复制路径）；指令类型收纳为紧凑 `Tag` 图标菜单；移除「以某身份发送」冗余文案与手动 `refs` 输入框，`reply_to` 仅在双签类型或已有值时显示。
 - **房间级模型与思考强度抽屉（`AgentModelDrawer.jsx`，v0.5.2）**：编辑框工具栏 `+` 右侧新增四芒星（`✦`）圆形磨砂玻璃按钮，抽屉完全由 `GET /api/rooms/{room_id}/agent-models` 的 `agents[]` 动态渲染；锁定 Agent 显示 🔒 与原因，可切换 Agent 支持向左侧弹出「思考强度」级联浮层（`off / low / high / max`）与模型选择，`owner` 经 `PUT` 保存后下回合生效，并通过 WS `agent_models_updated` 实时同步；权限档位按钮移至最右侧向左展开。
+- **灵动岛极简 Header 与房间名行内重命名（v0.6.0）**：顶部居中磨砂「灵动岛」状态胶囊（`components/DynamicIsland.jsx` + `utils/dynamicIslandState.js`，24 项状态选择器单测）按优先级聚合等待主人/错误/WS 离线/门禁/并行与串行工作/暂停/完成/空闲，并支持悬停或点击展开两行控制抽屉（元信息与行内终止条件 + 操作按钮）；后端连接状态 WiFi 图标与极简 `+` 加轮按钮移至右上角回合进度条右侧，抽屉不再显示房间状态或「待主人回复」标签；`owner` 可点击房间名行内重命名（`PUT /api/rooms/{room_id}/title`，v1.11）。
 - **多阶段与串并自动循环**：支持 `✨ 开启新阶段`、`⚡ 自动并行：开/关`、`🔁 强切串行`、`🛡️ 门禁体检`（只读查看协议与 SHA-256 `ref_hashes`）。
 - **权限三档与归档管理**：支持 `read_only` / `workspace_rw` / `full_rw`（强制二次确认）；支持显式删房、归档箱查看、旧工作区归档与二次确认永久删除。
 - **设置中心（⚙️ 齿轮弹窗 3 分页 · v0.3/v0.4）**：
@@ -42,11 +43,14 @@ frontend/
 │   │   ├── MarkdownBubble.jsx
 │   │   ├── FilePreviewModal.jsx
 │   │   ├── AgentModelDrawer.jsx
+│   │   ├── DynamicIsland.jsx
 │   │   └── GlassDefs.jsx
 │   └── utils/
+│       ├── dynamicIslandState.js  # 灵动岛纯函数状态选择器与消息分解
 │       └── linkUtils.js    # 链接分类、file:// 解析、Alert 与公式防护
 └── tests/
     ├── linkUtils.test.mjs
+    ├── dynamicIslandState.test.mjs
     └── markdownPipeline.test.mjs
 ```
 
@@ -63,7 +67,7 @@ npm run build    # 构建生产产物到 dist/（已被 .gitignore 排除）
 
 ```powershell
 cd "hub/frontend"
-node --test tests/linkUtils.test.mjs tests/markdownPipeline.test.mjs
+node --test tests/linkUtils.test.mjs tests/markdownPipeline.test.mjs tests/dynamicIslandState.test.mjs
 ```
 
 ## 联调说明

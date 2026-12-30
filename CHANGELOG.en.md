@@ -3,7 +3,20 @@
 [中文](./CHANGELOG.md) | [English](./CHANGELOG.en.md)
 
 > This repository follows semantic-versioning-style release notes; the internal API contract version (`hub/API_CONTRACT.md`) is versioned independently.  
-> This file corresponds to the **sanitized public edition**: local paths, personal data, and internal document references have been removed; functionality matches v0.5.2.
+> This file corresponds to the **sanitized public edition**: local paths, personal data, and internal document references have been removed; functionality matches v0.6.0.
+
+## [v0.6.0] - 2026-12-30
+
+### Added
+- **Dynamic Island minimal header**: a centered, expandable "Dynamic Island" status capsule (`DynamicIsland.jsx` + pure state selector `dynamicIslandState.js`, 24 unit tests) aggregates waiting-owner-input, error, WS offline, protocol gate, parallel/serial working, paused, completed and idle states by priority; expanding reveals a two-row drawer below (metadata + inline stop criteria / action buttons).
+- **Header control cleanup**: the backend WiFi connection indicator moves to the far top-right beside the turn progress meter; redundant room-status and "waiting for owner" labels are removed from the drawer; `+2 turns` collapses into a minimal borderless `+` button next to the turn meter.
+- **Inline room rename (API contract v1.11, 35 routes)**: adds owner-only `PUT /api/rooms/{room_id}/title` (`{"title": "..."}`, `extra="forbid"`; trimmed length 1..200, identical title is an idempotent no-op; real changes write a `room_title_updated` audit and broadcast the existing WS `room_updated`); the room header supports click-to-edit inline rename (Enter/blur saves, Esc cancels, IME-safe); total routes rise to 34 HTTP + 1 WS = 35.
+
+### Changed
+- The sidebar version label and bilingual README / USER_GUIDE / backend README / frontend README / CHANGELOG are aligned to `v0.6.0`, with the API contract synced to v1.11.
+
+### Verification
+- Backend full `pytest`: **217 passed, 1 skipped**; frontend `node --test` **36 pass, 0 fail** and `npm run build` passed.
 
 ## [v0.5.2] - 2026-12-29
 

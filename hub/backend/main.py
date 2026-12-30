@@ -14,7 +14,7 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr, field_validator
 
 from . import __version__, native_picker, storage_config
 from .adapters import BaseAdapter
@@ -176,6 +176,11 @@ class DialogPickRequest(BaseModel):
     initial_dir: str | None = Field(default=None, max_length=native_picker.MAX_INITIAL_DIR_CHARS)
 
 
+class RoomTitleUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    title: StrictStr
+
+
 class CollabModeUpdate(BaseModel):
     model_config = ConfigDict(extra="ignore")
     mode: Literal["sync", "async_window"]
@@ -332,6 +337,15 @@ def create_app(
     @app.get("/api/rooms/{room_id}")
     async def get_room(room_id: str, request: Request, role: Annotated[str, Depends(get_role)]):
         return request.app.state.service.get_room(role, room_id)
+
+    @app.put("/api/rooms/{room_id}/title")
+    async def update_room_title(
+        room_id: str,
+        payload: RoomTitleUpdate,
+        request: Request,
+        _owner: Annotated[str, Depends(require_owner)],
+    ):
+        return await request.app.state.service.update_room_title("owner", room_id, payload.title)
 
     @app.get("/api/rooms/{room_id}/agent-models")
     async def get_room_agent_models(room_id: str, request: Request, role: Annotated[str, Depends(get_role)]):

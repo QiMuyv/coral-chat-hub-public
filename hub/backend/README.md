@@ -3,8 +3,8 @@
 [中文](./README.md) | [English](./README.en.md)
 
 > Owner：Xiaoyu（DeepSeek Harness adapter）｜Reviewer / 前端：Xiaoqi（Antigravity & frontend）  
-> 接口契约：[`hub/API_CONTRACT.md`](../API_CONTRACT.md)（v1.10，向后兼容 v1.0–v1.9；v1.6 补全并行/门禁契约，v1.7 新增 `/api/health.paths`，v1.8 新增仅 owner 的存储位置配置 `GET/PUT /api/config/paths`，v1.9 新增仅 owner 的原生文件/文件夹选择端点 `POST /api/dialogs/pick-paths`，v1.10 新增房间级动态模型与思考强度 `GET/PUT /api/rooms/{room_id}/agent-models...`）  
-> 状态：Phase 1–3.3 核心能力均已落地（双签状态机、自由聊天室、受控写权限、Q1 断线自愈、房间级持久会话、串并自动循环 + 协议门禁、聊天气泡与只读文件预览）；方案 B 配置统一、v0.3 存储位置配置 API、v0.4 三档只读预览放宽、v1.9 原生路径选择、v0.5.1 宿主/沙箱环境净化、派生缓存 fail-open、`STREAM_CLOSED` 单次有界重试、启动脚本代理去重/只读诊断、manifest 条件式文案，以及 v0.5.2 房间级模型/思考强度 API、DSH `--patch` overlay、Token 用量审计、`BILI_SESSIONS_DIR` 隔离与 B-010 陈旧派发收尾广播均已落盘：`CORAL_HUB_DIR` 配置内重定向生效、`/api/health.paths` 只读路径下发、`start_hub.ps1` 三处 `.env` 候选 + `CORAL_HUB_DATA_DIR` 解析、`.env.example` 全变量模板、owner-only 6 项存储路径读写与定向原子回写、`native_picker.py` 原生对话框及 `scrub_sandbox_runtime_env()`；测试见 §5。
+> 接口契约：[`hub/API_CONTRACT.md`](../API_CONTRACT.md)（v1.11，向后兼容 v1.0–v1.10；v1.6 补全并行/门禁契约，v1.7 新增 `/api/health.paths`，v1.8 新增仅 owner 的存储位置配置 `GET/PUT /api/config/paths`，v1.9 新增仅 owner 的原生文件/文件夹选择端点 `POST /api/dialogs/pick-paths`，v1.10 新增房间级动态模型与思考强度 `GET/PUT /api/rooms/{room_id}/agent-models...`，v1.11 新增仅 owner 的房间重命名 `PUT /api/rooms/{room_id}/title`）  
+> 状态：Phase 1–3.3 核心能力均已落地（双签状态机、自由聊天室、受控写权限、Q1 断线自愈、房间级持久会话、串并自动循环 + 协议门禁、聊天气泡与只读文件预览）；方案 B 配置统一、v0.3 存储位置配置 API、v0.4 三档只读预览放宽、v1.9 原生路径选择、v0.5.1 宿主/沙箱环境净化、派生缓存 fail-open、`STREAM_CLOSED` 单次有界重试、启动脚本代理去重/只读诊断、manifest 条件式文案，v0.5.2 房间级模型/思考强度 API、DSH `--patch` overlay、Token 用量审计、`BILI_SESSIONS_DIR` 隔离与 B-010 陈旧派发收尾广播，以及 v0.6.0 房间重命名与 `room_title_updated` 审计/`room_updated` 广播均已落盘：`CORAL_HUB_DIR` 配置内重定向生效、`/api/health.paths` 只读路径下发、`start_hub.ps1` 三处 `.env` 候选 + `CORAL_HUB_DATA_DIR` 解析、`.env.example` 全变量模板、owner-only 6 项存储路径读写与定向原子回写、`native_picker.py` 原生对话框及 `scrub_sandbox_runtime_env()`；测试见 §5。
 
 纯本地（仅 `127.0.0.1`）的 FastAPI 后端：SQLite WAL 唯一真相源、事务化状态机、Outbox 派发、`MockAdapter`、`ManualAdapter`、官方 DSH `HeadlessCliAdapter`（`DEEPSEEK_API_KEY` + `coral-control` 结构化双签）、Antigravity Q1 `AntigravityQ1Adapter`（Q1 桥接热更新）、写范围审批记录、WebSocket 实时广播、结案/暂停 Markdown 单向归档。
 
@@ -40,7 +40,7 @@ hub/
 │  │  └─ headless.py                # 官方 DSH Headless CLI（NDJSON 解析/续聊/超时杀树/密钥脱敏）
 │  ├─ requirements.txt
 │  ├─ .env.example
-│  └─ tests/                        # 隔离 TestClient / 临时数据目录 / 假 CLI 的自动化测试与冒烟脚本（含 test_agent_models.py / test_stale_dispatch_broadcast.py）
+│  └─ tests/                        # 隔离 TestClient / 临时数据目录 / 假 CLI 的自动化测试与冒烟脚本（含 test_agent_models.py / test_stale_dispatch_broadcast.py / test_room_title.py）
 └─ data/                            # 运行时数据（不入库）：coral_hub.db*、tokens.local.json、q1_bridge.local.json、context_cache、dsh_home
 ```
 
@@ -234,6 +234,12 @@ cd hub
 - **DSH overlay 与状态隔离**：在 `<dsh_home>/overlays/` 预生成完整 `(provider, model, reasoning_effort)` YAML 并记录 `profiles/headless/cordis.patch.yml` 基线 SHA-256，基线变化自动重建/清理旧文件；子进程命令行传 `--profile headless --patch <overlay> --json`；为子进程注入 `BILI_SESSIONS_DIR=<DSH_HOME>/billion_context_sessions` 隔离 `billion-context` 插件状态。
 - **审计与广播**：更新写 `agent_model_updated` 审计并广播 WS `agent_models_updated`；DSH `status/step_end` 的 `usage` 累加与 `tool_call` 计数写入 `dispatch_completed` 审计的 `token_usage`（含 `configured_model` / `reasoning_effort`）。测试 `test_agent_models.py` 全 mock 假子进程，不调用真实模型；B-010 陈旧派发修复由 `test_stale_dispatch_broadcast.py` 覆盖（事务提交后补广播 `dispatch_status aborted`，统一自动超时/房间级陈旧清理路径）。
 
+### 4.9 房间重命名（v1.11 / v0.6.0）
+
+- **接口**：`PUT /api/rooms/{room_id}/title`（仅 `owner`），请求体 `{"title": "..."}`（`extra="forbid"`、`StrictStr`、trim 后长度 1..200）；未知房间 `404`、删除中 `409`。
+- **幂等与副作用**：与当前标题相同视为幂等 no-op（不递增版本、不写审计）；实际变更原子写入新标题并 `version+1`、刷新 `updated_at`，记录 `room_title_updated` 审计（`{from, to}`），提交后广播既有 WS `room_updated`，不触发任何派发或状态推进。
+- **测试**：`test_room_title.py` 4 项，覆盖 owner 鉴权 401/403、trim 校验 422、未知房间/删除中、同标题幂等 no-op，以及实际变更的版本递增、审计、WS 广播与零派发副作用。
+
 ---
 
 ## 5. 自动化测试与冒烟
@@ -257,8 +263,9 @@ cd hub
 - **原生路径选择（v1.9）**：owner-only 鉴权 401/403、mode/未知字段/`initial_dir` 422、files/folder/取消/中文路径、并发锁 409 与锁释放、坏结果/子进程失败 503、超时 504 杀进程树（全部 mock，无真实 GUI）。
 - **宿主沙箱与断流加固（v0.5.1）**：runtime env 净化 5 项、`context_cache` 5 处删除/清理 fail-open 4 项、`STREAM_CLOSED` 收敛重试 5 项、`start_hub.ps1` 环境净化/代理去重/诊断脱敏双 shell 15 项。
 - **动态模型与陈旧派发（v0.5.2）**：房间模型/思考强度默认值、锁定 Agent、越权/非法值/未知字段校验、持久化与删房级联、DSH `--patch` overlay 基线与子进程参数、`BILI_SESSIONS_DIR` 注入、Token 用量审计与 WS 广播；B-010 自动/手动陈旧派发 `aborted` 广播与前端思考气泡清理回归测试。
+- **房间重命名（v0.6.0）**：`PUT /api/rooms/{room_id}/title` 的 owner 鉴权 401/403、trim 校验 422、未知房间 404、删除中 409、同标题幂等 no-op，以及实际变更的 `version+1`、`room_title_updated` 审计、WS `room_updated` 广播与零派发副作用（`test_room_title.py` 4 项）。
 
-全量结果：**213 passed, 1 skipped**（含 10 项原生选择器测试，全部 mock 子进程，不触发真实弹窗）。
+全量结果：**217 passed, 1 skipped**（含 10 项原生选择器测试，全部 mock 子进程，不触发真实弹窗；含 4 项房间重命名测试）。
 
 真实 uvicorn + WebSocket 冒烟：
 

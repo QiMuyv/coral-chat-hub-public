@@ -3,7 +3,20 @@
 [中文](./CHANGELOG.md) | [English](./CHANGELOG.en.md)
 
 > 本仓库采用语义化版本风格的发布说明；内部接口契约版本（`hub/API_CONTRACT.md`）独立编号。  
-> 本文件对应**公开脱敏版**：已移除本机路径、个人数据与内部文档引用，功能与 v0.5.2 一致。
+> 本文件对应**公开脱敏版**：已移除本机路径、个人数据与内部文档引用，功能与 v0.6.0 一致。
+
+## [v0.6.0] - 2026-12-30
+
+### 新增
+- **灵动岛极简 Header**：顶部居中新增可展开的「灵动岛」状态胶囊（`DynamicIsland.jsx` + 纯函数状态选择器 `dynamicIslandState.js`，24 项单测），按优先级聚合等待 owner 输入、错误、WS 离线、门禁、并行/串行工作、暂停、完成与空闲状态；展开后显示两行抽屉（元信息 + 行内终止条件 / 操作按钮）。
+- **Header 快捷操作重构**：后端连接状态 WiFi 图标移至右上角回合进度条右侧；抽屉移除房间状态与「待主人回复」冗余标签；`+2 轮` 收敛为回合进度条右侧的极简无边框 `+` 按钮。
+- **房间名行内重命名（API 契约 v1.11，35 条路由）**：新增仅 `owner` 可用的 `PUT /api/rooms/{room_id}/title`（`{"title": "..."}`，`extra="forbid"`；trim 后 1..200 字符，同标题幂等 no-op；变更写 `room_title_updated` 审计并广播既有 WS `room_updated`）；房间 Header 支持点击标题行内编辑（Enter/失焦保存、Esc 取消，中文输入法安全）；路由总数升至 34 HTTP + 1 WS = 35 条。
+
+### 变更
+- 侧边栏版本标识与中英双语 README / USER_GUIDE / backend README / frontend README / CHANGELOG 统一升级至 `v0.6.0`，接口契约同步至 v1.11。
+
+### 验证
+- 后端全量 `pytest`：**217 passed, 1 skipped**；前端 `node --test` **36 pass, 0 fail**、`npm run build` 通过。
 
 ## [v0.5.2] - 2026-12-29
 

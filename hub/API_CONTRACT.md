@@ -2,7 +2,8 @@
 
 [中文](./API_CONTRACT.md) | [English](./API_CONTRACT.en.md)
 
-> **版本**：v1.10（v1.9 基础 + 房间级动态模型与思考强度 `GET/PUT /api/rooms/{room_id}/agent-models...`；100% 向后兼容 v1.0–v1.9）｜2026-12-29  
+> **版本**：v1.11（v1.10 基础 + 仅 `owner` 可用的房间重命名 `PUT /api/rooms/{room_id}/title`；100% 向后兼容 v1.0–v1.10）｜2026-12-30  
+> **v1.11 内容**：新增仅 `owner` 可用的房间重命名端点：`PUT /api/rooms/{room_id}/title`（`{"title": "..."}`，`extra="forbid"`；trim 后 1..200 字符，422 校验；房间不存在 404、删除中 409；同标题幂等 no-op 不增 version/不写审计/不广播；成功写 `room_title_updated` 审计 `{from,to}` 并广播既有 WS `room_updated`，详见 §11）  
 > **v1.10 内容**：新增房间级动态「模型与思考强度」接口：`GET /api/rooms/{room_id}/agent-models`（任意合法 Token 只读）与 `PUT /api/rooms/{room_id}/agent-models/{agent_id}`（仅 `owner`）；适配器能力声明、`room_agent_models` 表持久化、DSH `--patch` overlay 下回合生效、Token 用量写入 `dispatch_completed` 审计，并新增 WS `agent_models_updated` 事件（详见 §10）  
 > **v1.9 内容**：新增仅 `owner` 可用的 `POST /api/dialogs/pick-paths`：由独立短命子进程调用本机原生文件/文件夹选择框（`tkinter.filedialog`），`files` 多选文件 / `folder` 单选文件夹，返回规范化绝对路径；`CREATE_NO_WINDOW`、ASCII-safe JSON、180s 超时、并发锁 `409 PICKER_BUSY`（详见 §9）  
 > **v1.8 增补（只读预览权限放宽）**：所有房间均可只读预览项目根文件（`root_kind="project"`）及本机任意可读文件（任意文件夹/盘符，`root_kind="local"`）；继续保留敏感文件/密钥/数据库/日记/数据目录与运行时目录黑名单（详见 §5.5）  
@@ -144,6 +145,7 @@
 | `POST` | `/api/rooms/{id}/new-stage` | 仅 `owner` | `{"add_turns": 6, "stop_criteria?": "...", "starter?": "xiaoyu\|xiaoqi", "auto_resume": true}` | `{"room": Room, "stage_message": Message}`（保留旧阶段双签归档不可变，显式开启新阶段） |
 | `GET` | `/api/rooms/{id}/stages` | 任意合法 Token | - | `{"stages": [StageArchive, ...]}` |
 | `PUT` | `/api/rooms/{id}/permission-mode` | 仅 `owner` | `{"permission_mode": "read_only\|workspace_rw\|full_rw", "confirm_full_rw": false, "write_scope?": [...]}` | `{"room": Room}`（中途提/降权留痕，下回合生效；升至 `full_rw` 须 `confirm_full_rw=true`） |
+| `PUT` | `/api/rooms/{room_id}/title` | 仅 `owner` | `{"title": "新房间名"}`（`extra="forbid"`；见 §11） | `{"room": Room}`；trim 后 1..200 字符，非法 422、未知房间 404、删除中 409；同标题幂等 no-op |
 | `GET` | `/api/rooms/{room_id}/agent-models` | 任意合法 Token | - | `{"room_id": "...", "agents": [AgentModelEntry, ...]}`（Q1 锁定、DSH 可切换；字段与语义见 §10.1） |
 | `PUT` | `/api/rooms/{room_id}/agent-models/{agent_id}` | 仅 `owner` | `{"model"?: string, "reasoning_effort"?: string}`（至少一项，未知字段 422；见 §10.2） | 持久化覆盖并返回同样的 `{"room_id": "...", "agents": [...]}`；锁定 Agent 409、未知 Agent 404、非法值 422 |
 
@@ -350,9 +352,9 @@
 - `collab_mode_changed`：`{"event":"collab_mode_changed","room_id":"...","collab_mode":"sync|async_window","window_id":string|null,"barrier_id":string|null,"closer":string|null,"cancelled_dispatches":int,"room":Room}`（切换模式、手动开窗、自动开窗后广播；已并入 §4 事件清单）。
 - `room_deleted`：`{"event":"room_deleted","room_id":"..."}`（DB 删除提交成功后广播）。
 
-### 7.4 路由完整性核对（v1.10：33 HTTP + 1 WebSocket = 34）
+### 7.4 路由完整性核对（v1.11：34 HTTP + 1 WebSocket = 35）
 
-本契约覆盖 `backend/main.py` 当前全部 34 条路由：§3 共 27 条 HTTP（含 `/collab-mode`、`/auto-parallel`、`/protocol-gate`、v1.8 `/config/paths` GET/PUT、v1.9 `/dialogs/pick-paths` 与 v1.10 `/agent-models` GET/PUT），§5.1 共 2 条 Q1 桥接 HTTP，§5.3 共 4 条审批/写范围 HTTP，§4 共 1 条 WebSocket。
+本契约覆盖 `backend/main.py` 当前全部 35 条路由：§3 共 28 条 HTTP（含 `/collab-mode`、`/auto-parallel`、`/protocol-gate`、v1.8 `/config/paths` GET/PUT、v1.9 `/dialogs/pick-paths`、v1.10 `/agent-models` GET/PUT 与 v1.11 `/title` PUT），§5.1 共 2 条 Q1 桥接 HTTP，§5.3 共 4 条审批/写范围 HTTP，§4 共 1 条 WebSocket。
 
 ---
 
@@ -538,3 +540,24 @@
 - `billion-context` 状态隔离：为 DSH 子进程设置 `BILI_SESSIONS_DIR=<DSH_HOME>/billion_context_sessions`，避免与桌面版 DSH 共用插件 SQLite 状态。
 - Token 用量：解析 DSH NDJSON `status/step_end` 的 `usage`（多次相加）及 `tool_call` 事件，在 `dispatch_completed` 审计中记录 `configured_model`、`reasoning_effort` 与 `token_usage`（`inputTokens` / `outputTokens` / `totalTokens` / `cacheReadTokens` / `cacheWriteTokens` / `reasoningTokens` / `steps` / `tool_calls`）；响应与日志不输出密钥。
 - 实现边界：模型/强度仅接受能力白名单值；overlay 仅由后端根据固定 profile 基线与白名单参数生成，不接受客户端提供的任意路径或任意配置内容；pytest 全程使用假子进程，不调用真实模型。
+
+---
+
+## 11. 房间重命名（v1.11，仅 `owner`）
+
+`PUT /api/rooms/{room_id}/title`
+
+- 鉴权：仅 `owner`（缺/错 Token 401、非 owner 403）。
+- 请求体（`extra="forbid"`）：
+
+```json
+{"title": "新房间名"}
+```
+
+- 校验与错误码：
+  - `422`：缺 `title`、`title` 非字符串（含 `null`）、未知字段、trim 后为空或 trim 后长度超过 200 字符；
+  - `404`：房间不存在；
+  - `409`：房间正在删除流程中。
+- 成功返回 `{"room": Room}`，`title` 为 trim 后结果；若 trim 后标题与原值一致，则幂等 no-op：不增加 `version`、不写审计、不广播 WS。
+- 实际变更时：`version+1` 并更新 `updated_at`，写 `room_title_updated` 审计（`{"from": "<旧标题>", "to": "<新标题>"}`），广播既有 WS `room_updated`（`{"event": "room_updated", "room": Room}`）。
+- 仅修改 `title`（以及变更时的 `version`/`updated_at`）与审计；不修改 `room_type` / `status` / 权限 / `workspace` / 消息 / 报告 / 摘要文件，也不触发任何派发。

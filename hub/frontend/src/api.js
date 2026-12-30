@@ -114,6 +114,12 @@ export const CoralAPI = {
       token: ownerToken,
       body: { add_turns: addTurns, auto_resume: autoResume },
     }),
+  updateRoomTitle: (roomId, title, ownerToken) =>
+    request(`/api/rooms/${encodeURIComponent(roomId)}/title`, {
+      method: 'PUT',
+      token: ownerToken,
+      body: { title },
+    }),
   startNewStage: (roomId, payload, ownerToken) =>
     request(`/api/rooms/${encodeURIComponent(roomId)}/new-stage`, {
       method: 'POST',

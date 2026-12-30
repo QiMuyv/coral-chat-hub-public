@@ -2106,6 +2106,39 @@ class HubService:
         await self.events.broadcast(room_id, {"event": "room_updated", "room": room_obj})
         return {"room": room_obj}
 
+    async def update_room_title(self, role: str, room_id: str, title: str) -> dict:
+        """Owner-only room rename; whitespace-only or >200 chars rejected."""
+        if role != "owner":
+            raise HubError(403, "only owner can update room title")
+        self._check_not_deleting(room_id)
+        if not isinstance(title, str):
+            raise HubError(422, "title must be a non-empty string (max 200 chars)")
+        normalized = title.strip()
+        if not normalized or len(normalized) > 200:
+            raise HubError(422, "title must be a non-empty string (max 200 chars)")
+        now = now_iso()
+        changed = False
+        with self.db.transaction() as conn:
+            row = self._room_row(conn, room_id)
+            old_title = row["title"]
+            if normalized == old_title:
+                room_obj = self._room_public_with_conn(conn, row)
+            else:
+                conn.execute(
+                    "UPDATE rooms SET title=?, version=version+1, updated_at=? WHERE id=? AND version=?",
+                    (normalized, now, room_id, row["version"]),
+                )
+                self._audit(conn, room_id, role, "room_title_updated", {
+                    "from": old_title,
+                    "to": normalized,
+                })
+                updated = self._room_row(conn, room_id)
+                room_obj = self._room_public_with_conn(conn, updated)
+                changed = True
+        if changed:
+            await self.events.broadcast(room_id, {"event": "room_updated", "room": room_obj})
+        return {"room": room_obj}
+
     def list_stages(self, role: str, room_id: str) -> list[dict]:
         self._require_role(role)
         with self.db.read() as conn:

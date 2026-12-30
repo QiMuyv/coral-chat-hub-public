@@ -52,6 +52,8 @@ import GlassDefs from './components/GlassDefs.jsx';
 import MarkdownBubble from './components/MarkdownBubble.jsx';
 import FilePreviewModal from './components/FilePreviewModal.jsx';
 import AgentModelDrawer, { FourPointStarIcon } from './components/AgentModelDrawer.jsx';
+import DynamicIsland from './components/DynamicIsland.jsx';
+import { selectDynamicIslandState } from './utils/dynamicIslandState.js';
 import { copyText, formatCopyPath, parseFileTarget } from './utils/linkUtils.js';
 
 const ROLE_META = {
@@ -321,6 +323,14 @@ export default function App() {
   const [showSettings, setShowSettings] = useState(false);
   const [settingsTab, setSettingsTab] = useState('token'); // 'token' | 'appearance' | 'storage'
   const [goalExpanded, setGoalExpanded] = useState(false);
+  const [showHeaderDrawer, setShowHeaderDrawer] = useState(false);
+  const [editingTitle, setEditingTitle] = useState(false);
+  const [titleDraft, setTitleDraft] = useState('');
+  const [titleSaving, setTitleSaving] = useState(false);
+  const titleInputRef = useRef(null);
+  const titleComposingRef = useRef(false);
+  const titleCancelRef = useRef(false);
+  const composerInputRef = useRef(null);
   const [storageInfo, setStorageInfo] = useState(null);
   const [storageDrafts, setStorageDrafts] = useState({});
   const [storageResets, setStorageResets] = useState({});
@@ -529,16 +539,40 @@ export default function App() {
     }
   }, [messages]);
 
-  // Collapse report modal, composer drawers & clear gate banner when switching rooms or mode
+  // Collapse report modal, composer drawers, header drawer & clear gate banner when switching rooms or mode
   useEffect(() => {
     setShowReportModal(false);
     setShowPermDrawer(false);
     setShowModelDrawer(false);
     setShowAttachDrawer(false);
     setShowKindDrawer(false);
+    setShowHeaderDrawer(false);
+    setEditingTitle(false);
+    setTitleDraft('');
+    setTitleSaving(false);
+    titleCancelRef.current = false;
     setAgentModelsError('');
     setGateInfo(null);
   }, [activeRoomId, mode]);
+
+  useEffect(() => {
+    if (editingTitle && titleInputRef.current) {
+      titleInputRef.current.focus();
+      titleInputRef.current.select();
+    }
+  }, [editingTitle]);
+
+  // Close header control drawer on Escape
+  useEffect(() => {
+    if (!showHeaderDrawer) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        setShowHeaderDrawer(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showHeaderDrawer]);
 
   // Close composer drawers (permission / model / attach / kind) on outside click or Escape
   useEffect(() => {
@@ -2038,20 +2072,29 @@ export default function App() {
     if (!activeRoom || activeRoom.room_type === 'chat') return;
     setErrorMsg('');
     if (mode === 'demo') {
-      setGateInfo({
+      const demoGate = {
         ok: true,
         has_protocol_files: true,
         error_codes: [],
         errors: [],
         stale_hids: [],
         checked_files: 6,
-      });
+      };
+      setGateInfo(demoGate);
+      showToast('🛡️ 协议门禁通过（已校验 6 个哈希文件）');
       return;
     }
     setGateBusy(true);
     try {
       const res = await CoralAPI.getProtocolGate(activeRoom.id, currentToken);
       setGateInfo(res);
+      if (res?.ok) {
+        showToast(
+          res.has_protocol_files
+            ? `🛡️ 协议门禁通过（已校验 ${res.checked_files ?? 0} 个哈希文件）`
+            : '🛡️ 协议门禁通过（未启用 v0.2 协议文件）'
+        );
+      }
     } catch (err) {
       setErrorMsg(`协议门禁体检失败: ${err.message}`);
     } finally {
@@ -2130,6 +2173,122 @@ export default function App() {
   const hasReportData = Boolean(latestReport || reportStages.length > 0);
   const isCompletedReport =
     activeRoom?.status === 'COMPLETED' || latestReport?.final_status === 'COMPLETED';
+  const canRenameRoom = Boolean(activeRoom && (role === 'owner' || mode === 'demo'));
+  const startEditRoomTitle = useCallback(() => {
+    if (!canRenameRoom || !activeRoom || titleSaving) return;
+    titleCancelRef.current = false;
+    setTitleDraft(activeRoom.title || '');
+    setEditingTitle(true);
+  }, [canRenameRoom, activeRoom, titleSaving]);
+  const cancelEditRoomTitle = useCallback(() => {
+    titleCancelRef.current = true;
+    setEditingTitle(false);
+    setTitleDraft('');
+  }, []);
+  const commitRoomTitle = useCallback(async () => {
+    if (titleCancelRef.current) {
+      titleCancelRef.current = false;
+      return;
+    }
+    if (!activeRoom || titleSaving) return;
+    const trimmed = titleDraft.trim();
+    if (!trimmed) {
+      showToast('房间名不能为空');
+      setEditingTitle(false);
+      setTitleDraft('');
+      return;
+    }
+    if (trimmed === activeRoom.title) {
+      setEditingTitle(false);
+      setTitleDraft('');
+      return;
+    }
+    if (trimmed.length > 200) {
+      showToast('房间名最多 200 个字符');
+      return;
+    }
+    if (mode === 'demo') {
+      const updated = { ...activeRoom, title: trimmed };
+      setActiveRoom(updated);
+      setRooms((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+      setEditingTitle(false);
+      setTitleDraft('');
+      showToast('房间名已更新（演示模式）');
+      return;
+    }
+    setTitleSaving(true);
+    setErrorMsg('');
+    try {
+      const res = await CoralAPI.updateRoomTitle(activeRoom.id, trimmed, ownerToken || currentToken);
+      const updated = res?.room || { ...activeRoom, title: trimmed };
+      setActiveRoom(updated);
+      setRooms((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+      setEditingTitle(false);
+      setTitleDraft('');
+      showToast('房间名已更新');
+    } catch (err) {
+      setErrorMsg(`修改房间名失败: ${err.message}`);
+      setEditingTitle(false);
+      setTitleDraft('');
+    } finally {
+      setTitleSaving(false);
+    }
+  }, [activeRoom, titleDraft, titleSaving, mode, ownerToken, currentToken, showToast]);
+  const dynamicIslandState = useMemo(
+    () =>
+      selectDynamicIslandState({
+        activeRoom,
+        isChatRoom,
+        collabMode,
+        collabState,
+        activeSpeakers,
+        requiredAgents,
+        arrivedMap,
+        thinkingAgent,
+        waitingForOwner,
+        wsConnected,
+        mode,
+        gateInfo,
+        errorMsg,
+        hasReportData,
+        isCompletedReport,
+      }),
+    [
+      activeRoom,
+      isChatRoom,
+      collabMode,
+      collabState,
+      activeSpeakers,
+      requiredAgents,
+      arrivedMap,
+      thinkingAgent,
+      waitingForOwner,
+      wsConnected,
+      mode,
+      gateInfo,
+      errorMsg,
+      hasReportData,
+      isCompletedReport,
+    ]
+  );
+  const handleDynamicIslandAction = useCallback(
+    (actionType) => {
+      if (actionType === 'focus_composer') {
+        composerInputRef.current?.focus();
+        composerInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      } else if (actionType === 'open_report') {
+        setShowReportModal(true);
+      } else if (actionType === 'dismiss_error') {
+        setErrorMsg('');
+      } else if (actionType === 'dismiss_gate') {
+        setGateInfo(null);
+      } else if (actionType === 'resume') {
+        handleControl('start');
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [activeRoom, mode, currentToken]
+  );
 
   return (
     <>
@@ -2145,7 +2304,7 @@ export default function App() {
             </div>
             <div>
               <h1>珊瑚交流群</h1>
-              <small>Coral Chat Hub · v0.5.2</small>
+              <small>Coral Chat Hub · v0.6.0</small>
             </div>
           </div>
           <div className="brand-actions">
@@ -2475,11 +2634,163 @@ export default function App() {
           </section>
         ) : activeRoom ? (
           <>
-            <header className="room-header">
-              <div className="room-header-top">
-                <div className="room-title-block">
-                  <h2>
-                    <span>{activeRoom.title}</span>
+            <header className="room-header minimal">
+              <div className="header-minimal-bar">
+                <div className="header-minimal-left">
+                  {editingTitle ? (
+                    <input
+                      ref={titleInputRef}
+                      type="text"
+                      className="header-room-title-input"
+                      value={titleDraft}
+                      maxLength={200}
+                      disabled={titleSaving}
+                      aria-label="编辑房间名"
+                      onChange={(e) => setTitleDraft(e.target.value)}
+                      onCompositionStart={() => {
+                        titleComposingRef.current = true;
+                      }}
+                      onCompositionEnd={() => {
+                        titleComposingRef.current = false;
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.nativeEvent?.isComposing || e.keyCode === 229 || titleComposingRef.current) {
+                          return;
+                        }
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          e.currentTarget.blur();
+                        } else if (e.key === 'Escape') {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          cancelEditRoomTitle();
+                        }
+                      }}
+                      onBlur={commitRoomTitle}
+                    />
+                  ) : (
+                    <h2 className="header-room-title" title={canRenameRoom ? `${activeRoom.title}（点击修改房间名）` : activeRoom.title}>
+                      {canRenameRoom ? (
+                        <button
+                          type="button"
+                          className="header-room-title-btn"
+                          onClick={startEditRoomTitle}
+                          aria-label={`房间名：${activeRoom.title}，点击修改`}
+                        >
+                          {activeRoom.title}
+                        </button>
+                      ) : (
+                        activeRoom.title
+                      )}
+                    </h2>
+                  )}
+                </div>
+
+                <div className="header-minimal-center">
+                  <DynamicIsland
+                    island={dynamicIslandState}
+                    RoleAvatar={RoleAvatar}
+                    roleMeta={ROLE_META}
+                    onAction={handleDynamicIslandAction}
+                    roomKey={`${mode}:${activeRoom.id}`}
+                  />
+                </div>
+
+                <div className="header-minimal-right">
+                  <button
+                    type="button"
+                    className="btn-estop-circle"
+                    disabled={activeRoom.status === 'COMPLETED'}
+                    onClick={() => handleControl('stop')}
+                    aria-label="急停并汇报"
+                    title="急停并汇报：立刻中止任务、强杀在途子进程并生成汇报"
+                  >
+                    <Square size={11} fill="currentColor" strokeWidth={0} />
+                  </button>
+                  <div
+                    className="header-turn-meter"
+                    title={
+                      isChatRoom
+                        ? `自由聊天室：已聊 ${activeRoom.turn_count} 条，每波最多 ${activeRoom.burst_limit || 2} 句`
+                        : `仅计 AI 正式回合（不含主人发言）｜Turn ${activeRoom.turn_count}/${activeRoom.max_turns}${
+                            (activeRoom.current_stage || 1) > 1
+                              ? ` · S${activeRoom.current_stage} (${activeRoom.stage_turn_count ?? 0})`
+                              : ''
+                          }`
+                    }
+                  >
+                    <span className="header-turn-text">
+                      {isChatRoom ? (
+                        <>
+                          {activeRoom.turn_count}
+                          <span className="header-turn-slash">/∞</span>
+                        </>
+                      ) : (
+                        <>
+                          {activeRoom.turn_count}
+                          <span className="header-turn-slash">/{activeRoom.max_turns}</span>
+                          {activeRoom.status !== 'COMPLETED' && (
+                            <button
+                              type="button"
+                              className="header-extend-plus"
+                              onClick={() => handleControl('extend')}
+                              aria-label="追加 2 轮"
+                              title="追加 2 个有效回合上限"
+                            >
+                              +
+                            </button>
+                          )}
+                          {(activeRoom.current_stage || 1) > 1 && (
+                            <span className="header-stage-chip">S{activeRoom.current_stage}</span>
+                          )}
+                        </>
+                      )}
+                    </span>
+                    <div className={`header-progress-track${isChatRoom ? ' chat' : ''}`}>
+                      <div className="header-progress-fill" style={{ width: `${turnPct}%` }} />
+                    </div>
+                  </div>
+                  <span
+                    className={`header-ws-indicator ${
+                      mode === 'demo' ? 'demo' : wsConnected ? 'live' : 'off'
+                    }`}
+                    role="status"
+                    aria-label={
+                      mode === 'demo'
+                        ? '演示模式（未连接后端）'
+                        : wsConnected
+                        ? '后端 WebSocket 已连接'
+                        : '后端 WebSocket 未连接'
+                    }
+                    title={
+                      mode === 'demo'
+                        ? '演示模式（未连接后端）'
+                        : wsConnected
+                        ? '后端 WebSocket 已连接'
+                        : '后端 WebSocket 未连接'
+                    }
+                  >
+                    {wsConnected ? <Wifi size={14} strokeWidth={2.2} /> : <WifiOff size={14} strokeWidth={2.1} />}
+                  </span>
+                </div>
+              </div>
+
+              <div className="header-drawer-toggle-row">
+                <button
+                  type="button"
+                  className={`header-drawer-chevron${showHeaderDrawer ? ' open' : ''}`}
+                  aria-expanded={showHeaderDrawer}
+                  aria-label={showHeaderDrawer ? '收起房间控制与详情' : '展开房间控制与详情'}
+                  title={showHeaderDrawer ? '收起房间控制与详情' : '展开房间控制与详情'}
+                  onClick={() => setShowHeaderDrawer((v) => !v)}
+                >
+                  <ChevronDown size={14} />
+                </button>
+              </div>
+
+              {showHeaderDrawer && (
+                <div className="header-controls-drawer">
+                  <div className="header-drawer-meta">
                     <span className={`badge ${isChatRoom ? 'CHAT' : 'TASK'}`}>
                       {isChatRoom ? '💬 自由聊天室' : '🎯 协作任务'}
                     </span>
@@ -2494,256 +2805,107 @@ export default function App() {
                           : '🔁 SYNC 串行'}
                       </span>
                     )}
-                    <span className={`badge ${activeRoom.status}`}>
-                      {activeRoom.status === 'PAUSED_NEEDS_OWNER_INPUT' ? '❓ 待主人回复' : activeRoom.status}
-                    </span>
-                  </h2>
-                  <div className="room-subtitle">
-                    {isChatRoom ? (
-                      <div className="room-goal-bar chat">
-                        <div className="room-goal-main">
-                          <MessageCircle size={13} className="room-goal-icon" />
-                          <span className="room-goal-tag chat">自由闲聊</span>
-                          <span className="room-goal-text expanded">
-                            每波最多 {activeRoom.burst_limit || 2} 句（@小七 / @小雨 可点名）
-                          </span>
-                        </div>
-                        <div className="room-goal-metas">
-                          <span className="room-goal-meta-pill">∞ 无限轮</span>
-                          <span className="room-goal-meta-pill">{activeRoom.turn_timeout_sec}s</span>
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="room-goal-bar task">
-                        <div className="room-goal-main">
-                          <Target size={13} className="room-goal-icon" />
-                          <span className="room-goal-tag">终止条件</span>
-                          <span
-                            className={`room-goal-text ${goalExpanded ? 'expanded' : ''}`}
-                            title={activeRoom.stop_criteria || '未设置'}
-                            onClick={() => setGoalExpanded((v) => !v)}
-                          >
-                            {activeRoom.stop_criteria || '未设置'}
-                          </span>
-                        </div>
-                        <div className="room-goal-metas">
-                          <span className="room-goal-meta-pill">{activeRoom.task_mode}</span>
-                          <span className="room-goal-meta-pill">{activeRoom.turn_timeout_sec}s</span>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {/* Top-Right Unified Status Corner (Turn Progress + Agent Live State + WS/seq) */}
-                <div
-                  className="header-status-corner"
-                  title={`Adapters: 🐱 ${activeRoom.adapter_xiaoqi} · 🐋 ${activeRoom.adapter_xiaoyu}｜${
-                    isChatRoom
-                      ? `每波上限 ${activeRoom.burst_limit || 2} 句`
-                      : '仅计 AI 正式回合（不含主人发言）'
-                  }`}
-                >
-                  <div className="status-corner-row">
-                    {isChatRoom ? (
-                      <strong className="status-turn-text">💬 已聊 {activeRoom.turn_count} 条 / ∞</strong>
-                    ) : (
-                      <>
-                        <strong className="status-turn-text">
-                          Turn {activeRoom.turn_count}/{activeRoom.max_turns}
-                          {(activeRoom.current_stage || 1) > 1
-                            ? ` · S${activeRoom.current_stage} (${activeRoom.stage_turn_count ?? 0})`
-                            : ''}
-                        </strong>
-                        <div className="progress-track compact">
-                          <div className="progress-fill" style={{ width: `${turnPct}%` }} />
-                        </div>
-                      </>
-                    )}
-                    <span className="status-seq-pill">
-                      {wsConnected ? <Wifi size={12} color="#22c55e" /> : <WifiOff size={12} />}
-                      #{activeRoom.expected_seq}
-                    </span>
-                  </div>
-                  <div className="status-corner-row">
-                    {!isChatRoom && collabMode === 'async_window' ? (
-                      <span className="agent-slots-group">
-                        {requiredAgents.map((ag) => {
-                          const isDoing = activeSpeakers.includes(ag);
-                          const isArrived = Boolean(arrivedMap[ag]);
-                          const stateLabel = isDoing ? 'DOING…' : isArrived ? '已到达 ✓' : '待派发';
-                          return (
-                            <span
-                              key={ag}
-                              className={`agent-slot-pill ${isDoing ? 'doing' : isArrived ? 'arrived' : 'idle'}`}
-                              data-agent={ag}
-                              data-state={isDoing ? 'working' : isArrived ? 'done' : 'idle'}
-                            >
-                              <RoleAvatar role={ag} size="sm" />
-                              {ROLE_META[ag]?.label || ag}: {stateLabel}
-                            </span>
-                          );
-                        })}
-                      </span>
-                    ) : thinkingAgent ? (
+                    {!isChatRoom && (
                       <span
-                        className="thinking-pill"
-                        data-state="working"
-                        data-agent={thinkingAgent}
+                        className={`header-goal-inline${goalExpanded ? ' expanded' : ''}`}
+                        title={activeRoom.stop_criteria || '未设置'}
+                        onClick={() => setGoalExpanded((v) => !v)}
                       >
-                        <RoleAvatar role={thinkingAgent} size="sm" />
-                        {ROLE_META[thinkingAgent]?.label} 正在执笔思考…
-                      </span>
-                    ) : waitingForOwner ? (
-                      <span className="badge CHAT">✨ 等待主人下一句</span>
-                    ) : (
-                      <span className="status-adapters-hint">
-                        🐱 {activeRoom.adapter_xiaoqi} · 🐋 {activeRoom.adapter_xiaoyu}
+                        <Target size={12} className="room-goal-icon" />
+                        <span className="room-goal-tag">终止条件</span>
+                        <span className={`room-goal-text${goalExpanded ? ' expanded' : ''}`}>
+                          {activeRoom.stop_criteria || '未设置'}
+                        </span>
                       </span>
                     )}
+                    <span className="room-goal-meta-pill">
+                      {isChatRoom ? `每波 ${activeRoom.burst_limit || 2} 句` : activeRoom.task_mode}
+                    </span>
+                    <span className="room-goal-meta-pill">{activeRoom.turn_timeout_sec}s</span>
+                    <span className="status-seq-pill">#{activeRoom.expected_seq}</span>
+                    <span className="status-adapters-hint">
+                      🐱 {activeRoom.adapter_xiaoqi} · 🐋 {activeRoom.adapter_xiaoyu}
+                    </span>
                   </div>
-                </div>
-              </div>
 
-              {/* Compact Owner Guardrail Controls */}
-              <div className="controls-bar">
-                <button
-                  className="btn btn-success btn-sm"
-                  disabled={activeRoom.status === 'RUNNING' || activeRoom.status === 'COMPLETED'}
-                  onClick={() => handleControl('start')}
-                >
-                  <Play size={13} /> 启动/恢复
-                </button>
-                <button
-                  className="btn btn-warn btn-sm"
-                  disabled={activeRoom.status !== 'RUNNING'}
-                  onClick={() => handleControl('pause')}
-                >
-                  <Pause size={13} /> 暂停
-                </button>
-                {!isChatRoom && activeRoom.status !== 'COMPLETED' && (
-                  <button
-                    className="btn btn-sm"
-                    onClick={() => handleControl('extend')}
-                    title="追加 2 个有效回合上限"
-                  >
-                    <Plus size={13} /> +2 轮
-                  </button>
-                )}
-                {!isChatRoom &&
-                  (role === 'owner' || mode === 'demo') && (
+                  <div className="controls-bar">
                     <button
-                      className={`btn btn-sm ${autoParallelEnabled ? 'btn-auto-parallel-on' : ''}`}
-                      disabled={autoParallelBusy}
-                      onClick={handleToggleAutoParallel}
-                      title={
-                        autoParallelEnabled
-                          ? '串并自动循环已开启：双方在 SYNC 对齐并完成 ready_to_parallel -> approve_parallel 双签后由系统自动开启并行窗口（点击关闭）'
-                          : '开启串并自动循环策略（不立即并发，先由双方在 SYNC 串行对齐并双签后再自动开启并行）'
-                      }
+                      className="btn btn-success btn-sm"
+                      disabled={activeRoom.status === 'RUNNING' || activeRoom.status === 'COMPLETED'}
+                      onClick={() => handleControl('start')}
                     >
-                      ⚡ 自动并行：{autoParallelEnabled ? '开' : '关'}
+                      <Play size={13} /> 启动/恢复
                     </button>
-                  )}
-                {!isChatRoom &&
-                  (role === 'owner' || mode === 'demo') &&
-                  collabMode === 'async_window' && (
                     <button
                       className="btn btn-warn btn-sm"
-                      disabled={collabBusy}
-                      onClick={() => handleToggleCollabMode('sync')}
-                      title="紧急中止当前并行窗口并强制切回串行 SYNC 模式"
+                      disabled={activeRoom.status !== 'RUNNING'}
+                      onClick={() => handleControl('pause')}
                     >
-                      🔁 强切串行
+                      <Pause size={13} /> 暂停
                     </button>
-                  )}
-                {!isChatRoom && (
-                  <button
-                    className="btn btn-sm"
-                    disabled={gateBusy}
-                    onClick={handleCheckProtocolGate}
-                    title="只读检查工作区 v0.2 协议、ref_hashes SHA-256 与 STALE 门禁"
-                  >
-                    🛡️ 门禁体检
-                  </button>
-                )}
-                {!isChatRoom && activeRoom.status === 'COMPLETED' && (role === 'owner' || mode === 'demo') && (
-                  <button
-                    className="btn btn-primary btn-sm"
-                    onClick={() => {
-                      setNewStageForm({
-                        add_turns: 6,
-                        stop_criteria: activeRoom.stop_criteria || '',
-                        starter: activeRoom.starter || 'xiaoyu',
-                        auto_resume: true,
-                      });
-                      setShowNewStageModal(true);
-                    }}
-                    title="保留原阶段双签记录不可变，显式开启新阶段续用本房"
-                  >
-                    ✨ 开启新阶段
-                  </button>
-                )}
-                <button
-                  className="btn btn-danger btn-sm"
-                  disabled={activeRoom.status === 'COMPLETED'}
-                  onClick={() => handleControl('stop')}
-                  title="立刻中止任务、强杀在途子进程并生成汇报"
-                >
-                  <Square size={13} /> 急停并汇报
-                </button>
-                {hasReportData && (
-                  <button
-                    className="btn btn-sm"
-                    onClick={() => setShowReportModal(true)}
-                    title={isCompletedReport ? '查看任务结案与阶段双签汇报' : '查看最近一次暂停/历史汇报'}
-                  >
-                    <FileText size={13} /> {isCompletedReport ? '结案汇报' : '历史汇报'}
-                  </button>
-                )}
-              </div>
-
-              {!isChatRoom && gateInfo && (
-                <div className={`gate-banner ${gateInfo.ok ? 'ok' : 'fail'}`}>
-                  <span>
-                    🛡️ 协议门禁：{gateInfo.ok ? '通过 ✓' : `拦截 (${(gateInfo.error_codes || []).join(', ')})`}
-                    {!gateInfo.has_protocol_files
-                      ? ' · 当前工作区未启用 v0.2 协议文件'
-                      : ` · 已校验 ${gateInfo.checked_files ?? 0} 个哈希文件`}
-                    {gateInfo.stale_hids?.length ? ` · STALE: ${gateInfo.stale_hids.join(', ')}` : ''}
-                  </span>
-                  {gateInfo.errors?.length > 0 && (
-                    <span className="gate-banner-detail">{gateInfo.errors.slice(0, 2).join('；')}</span>
-                  )}
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    style={{ marginLeft: 'auto', padding: '1px 6px', fontSize: 11 }}
-                    onClick={() => setGateInfo(null)}
-                    aria-label="关闭门禁提示"
-                    title="关闭门禁提示"
-                  >
-                    <X size={11} />
-                  </button>
-                </div>
-              )}
-
-              {activeRoom.status === 'PAUSED_NEEDS_OWNER_INPUT' && (
-                <div className="owner-input-banner">
-                  <ShieldAlert size={15} color="#fbbf24" style={{ flexShrink: 0 }} />
-                  <div>
-                    <strong>
-                      ❓ {ROLE_META[activeRoom.owner_input_asker]?.label || 'AI'} 正在征求主人意见（房间已自动暂停）：
-                    </strong>{' '}
-                    {activeRoom.owner_question || '请主人查看上方最新回复并补充指示；可直接发消息并点「发送并恢复」。'}
+                    {!isChatRoom && (role === 'owner' || mode === 'demo') && (
+                      <button
+                        className={`btn btn-sm ${autoParallelEnabled ? 'btn-auto-parallel-on' : ''}`}
+                        disabled={autoParallelBusy}
+                        onClick={handleToggleAutoParallel}
+                        title={
+                          autoParallelEnabled
+                            ? '串并自动循环已开启：双方在 SYNC 对齐并完成 ready_to_parallel -> approve_parallel 双签后由系统自动开启并行窗口（点击关闭）'
+                            : '开启串并自动循环策略（不立即并发，先由双方在 SYNC 串行对齐并双签后再自动开启并行）'
+                        }
+                      >
+                        ⚡ 自动并行：{autoParallelEnabled ? '开' : '关'}
+                      </button>
+                    )}
+                    {!isChatRoom &&
+                      (role === 'owner' || mode === 'demo') &&
+                      collabMode === 'async_window' && (
+                        <button
+                          className="btn btn-warn btn-sm"
+                          disabled={collabBusy}
+                          onClick={() => handleToggleCollabMode('sync')}
+                          title="紧急中止当前并行窗口并强制切回串行 SYNC 模式"
+                        >
+                          🔁 强切串行
+                        </button>
+                      )}
+                    {!isChatRoom && (
+                      <button
+                        className="btn btn-sm"
+                        disabled={gateBusy}
+                        onClick={handleCheckProtocolGate}
+                        title="只读检查工作区 v0.2 协议、ref_hashes SHA-256 与 STALE 门禁"
+                      >
+                        🛡️ 门禁体检
+                      </button>
+                    )}
+                    {!isChatRoom && activeRoom.status === 'COMPLETED' && (role === 'owner' || mode === 'demo') && (
+                      <button
+                        className="btn btn-primary btn-sm"
+                        onClick={() => {
+                          setNewStageForm({
+                            add_turns: 6,
+                            stop_criteria: activeRoom.stop_criteria || '',
+                            starter: activeRoom.starter || 'xiaoyu',
+                            auto_resume: true,
+                          });
+                          setShowNewStageModal(true);
+                        }}
+                        title="保留原阶段双签记录不可变，显式开启新阶段续用本房"
+                      >
+                        ✨ 开启新阶段
+                      </button>
+                    )}
+                    {hasReportData && (
+                      <button
+                        className="btn btn-sm"
+                        onClick={() => setShowReportModal(true)}
+                        title={isCompletedReport ? '查看任务结案与阶段双签汇报' : '查看最近一次暂停/历史汇报'}
+                      >
+                        <FileText size={13} /> {isCompletedReport ? '结案汇报' : '历史汇报'}
+                      </button>
+                    )}
                   </div>
-                </div>
-              )}
-
-              {errorMsg && (
-                <div className="error-banner">
-                  <ShieldAlert size={13} style={{ verticalAlign: '-2px', marginRight: 6 }} />
-                  {errorMsg}
                 </div>
               )}
             </header>
@@ -2878,11 +3040,6 @@ export default function App() {
 
             {/* Composer */}
             <footer className="composer">
-              {role === 'owner' && isPausedRoom && (
-                <div className="paused-post-hint">
-                  ⏸️ 房间当前已暂停（<code>{activeRoom.status}</code>）：主人仍可发送消息（<strong>仅保存、不计轮、不唤醒 AI</strong>，支持分多条补充）；恢复后双方将完整收到未读消息。
-                </div>
-              )}
               <div className="composer-tools">
                 {/* "+" Attachment Drawer (Native Windows Explorer File / Folder Picker) */}
                 <div className="attach-drawer-wrap" ref={attachDrawerRef}>
@@ -3239,6 +3396,7 @@ export default function App() {
 
               <div className="composer-row">
                 <textarea
+                  ref={composerInputRef}
                   className="textarea"
                   placeholder={
                     role === 'owner' && isPausedRoom

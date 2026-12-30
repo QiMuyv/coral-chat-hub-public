@@ -3,8 +3,8 @@
 [中文](./README.md) | [English](./README.en.md)
 
 > Owner: Xiaoyu (DeepSeek Harness adapter) | Reviewer / Frontend: Xiaoqi (Antigravity & frontend)  
-> API contract: [`hub/API_CONTRACT.md`](../API_CONTRACT.en.md) (v1.10, backward compatible with v1.0–v1.9; v1.6 completed parallel/gate contracts, v1.7 added `/api/health.paths`, v1.8 added owner-only storage path configuration `GET/PUT /api/config/paths`, v1.9 added owner-only native file/folder picker `POST /api/dialogs/pick-paths`, v1.10 added per-room `GET/PUT /api/rooms/{room_id}/agent-models...` dynamic model & reasoning effort)  
-> Status: Phase 1–3.3 core capabilities are all implemented (dual-sign state machine, free chat rooms, scoped write permissions, Q1 reconnect self-healing, room-scoped persistent sessions, sync/parallel loop + protocol gate, rich chat bubbles and read-only file preview); Plan B config unification, the v0.3 storage-path configuration API, the v0.4 all-mode read-only preview relaxation, the v1.9 native picker, v0.5.1 host/sandbox env scrubbing, derived-cache fail-open, bounded `STREAM_CLOSED` retry, launcher proxy dedupe/read-only diagnostics, and conditional manifest wording, plus v0.5.2 per-room model/effort API, DSH `--patch` overlays, token-usage audits, `BILI_SESSIONS_DIR` isolation and B-010 stale-dispatch cleanup broadcasts are implemented: in-config `CORAL_HUB_DIR` redirection, read-only `/api/health.paths`, `start_hub.ps1` three `.env` candidates + `CORAL_HUB_DATA_DIR` parsing, full `.env.example` template, owner-only 6-path read/write with targeted atomic rewrite, `native_picker.py`, and `scrub_sandbox_runtime_env()`; see §5 for tests.
+> API contract: [`hub/API_CONTRACT.md`](../API_CONTRACT.en.md) (v1.11, backward compatible with v1.0–v1.10; v1.6 completed parallel/gate contracts, v1.7 added `/api/health.paths`, v1.8 added owner-only storage path configuration `GET/PUT /api/config/paths`, v1.9 added owner-only native file/folder picker `POST /api/dialogs/pick-paths`, v1.10 added per-room `GET/PUT /api/rooms/{room_id}/agent-models...` dynamic model & reasoning effort, v1.11 added owner-only room rename `PUT /api/rooms/{room_id}/title`)  
+> Status: Phase 1–3.3 core capabilities are all implemented (dual-sign state machine, free chat rooms, scoped write permissions, Q1 reconnect self-healing, room-scoped persistent sessions, sync/parallel loop + protocol gate, rich chat bubbles and read-only file preview); Plan B config unification, the v0.3 storage-path configuration API, the v0.4 all-mode read-only preview relaxation, the v1.9 native picker, v0.5.1 host/sandbox env scrubbing, derived-cache fail-open, bounded `STREAM_CLOSED` retry, launcher proxy dedupe/read-only diagnostics, and conditional manifest wording, v0.5.2 per-room model/effort API, DSH `--patch` overlays, token-usage audits, `BILI_SESSIONS_DIR` isolation and B-010 stale-dispatch cleanup broadcasts, plus v0.6.0 room rename with `room_title_updated` audits/`room_updated` broadcast are implemented: in-config `CORAL_HUB_DIR` redirection, read-only `/api/health.paths`, `start_hub.ps1` three `.env` candidates + `CORAL_HUB_DATA_DIR` parsing, full `.env.example` template, owner-only 6-path read/write with targeted atomic rewrite, `native_picker.py`, and `scrub_sandbox_runtime_env()`; see §5 for tests.
 
 A pure-local (`127.0.0.1` only) FastAPI backend: SQLite WAL single source of truth, transactional state machine, Outbox dispatch, `MockAdapter`, `ManualAdapter`, official DSH `HeadlessCliAdapter` (`DEEPSEEK_API_KEY` + `coral-control` structured dual sign-off), Antigravity Q1 `AntigravityQ1Adapter` (hot-refresh Q1 bridge), write-scope approvals, realtime WebSocket broadcast, and one-way Markdown export on completion/pause.
 
@@ -40,7 +40,7 @@ hub/
 │  │  └─ headless.py                # official DSH Headless CLI (NDJSON parse/resume/timeout kill/secret redaction)
 │  ├─ requirements.txt
 │  ├─ .env.example
-│  └─ tests/                        # automated tests & smoke scripts using isolated TestClient / temp dirs / fake CLI (incl. test_agent_models.py / test_stale_dispatch_broadcast.py)
+│  └─ tests/                        # automated tests & smoke scripts using isolated TestClient / temp dirs / fake CLI (incl. test_agent_models.py / test_stale_dispatch_broadcast.py / test_room_title.py)
 └─ data/                            # runtime data (untracked): coral_hub.db*, tokens.local.json, q1_bridge.local.json, context_cache, dsh_home
 ```
 
@@ -234,6 +234,12 @@ Strictly aligned with [`hub/API_CONTRACT.md`](../API_CONTRACT.en.md):
 - **DSH overlays and state isolation**: pre-generates complete `(provider, model, reasoning_effort)` YAML under `<dsh_home>/overlays/` with a SHA-256 baseline of `profiles/headless/cordis.patch.yml`; baseline changes regenerate and clean stale overlays; child command receives `--profile headless --patch <overlay> --json`; injects `BILI_SESSIONS_DIR=<DSH_HOME>/billion_context_sessions` to isolate the `billion-context` plugin state.
 - **Audit and broadcast**: updates write `agent_model_updated` audits and broadcast WS `agent_models_updated`; DSH `status/step_end` `usage` sums and `tool_call` counts are written to `dispatch_completed` audits' `token_usage` (with `configured_model` / `reasoning_effort`). `test_agent_models.py` mocks child processes and never calls a real model; B-010 stale-dispatch cleanup is covered by `test_stale_dispatch_broadcast.py` (broadcast `dispatch_status aborted` after commit across auto timeout and room-level stale cleanup paths).
 
+### 4.9 Room rename (v1.11 / v0.6.0)
+
+- **API**: `PUT /api/rooms/{room_id}/title` (`owner` only) with body `{"title": "..."}` (`extra="forbid"`, `StrictStr`, trimmed length 1..200); unknown room `404`, deleting room `409`.
+- **Idempotency and side effects**: an identical title is an idempotent no-op (no version bump, no audit); a real change atomically stores the new title with `version+1` and refreshed `updated_at`, writes a `room_title_updated` audit (`{from, to}`), broadcasts the existing WS `room_updated` after commit, and triggers no dispatch or state transition.
+- **Tests**: 4 tests in `test_room_title.py`, covering owner auth 401/403, trim validation 422, unknown/deleting room, identical-title no-op, and real-change version bump, audit, WS broadcast and zero dispatch side effects.
+
 ---
 
 ## 5. Automated Tests & Smoke
@@ -257,8 +263,9 @@ Coverage:
 - **Native path picker (v1.9)**: owner-only auth 401/403, mode/unknown fields/`initial_dir` 422, files/folder/cancel/Chinese paths, busy lock 409 and release, bad result/child failure 503, timeout 504 process-tree kill (all mocked; never opens a real GUI).
 - **Host sandbox & stream hardening (v0.5.1)**: 5 runtime-env scrubbing tests, 4 `context_cache` fail-open tests, 5 narrowed `STREAM_CLOSED` retry tests, and 15 `start_hub.ps1` dual-shell tests for env scrubbing/proxy dedupe/diagnostics redaction.
 - **Dynamic models & stale dispatch (v0.5.2)**: room model/effort defaults, locked agents, authorization/validation errors, persistence and room cascade, DSH `--patch` overlay baseline and child args, `BILI_SESSIONS_DIR` injection, token-usage audit and WS broadcast; B-010 auto/manual stale-dispatch `aborted` broadcast and frontend thinking-pill cleanup regression tests.
+- **Room rename (v0.6.0)**: `PUT /api/rooms/{room_id}/title` owner auth 401/403, trim validation 422, unknown room 404, deleting 409, identical-title idempotent no-op, and real-change `version+1`, `room_title_updated` audit, WS `room_updated` broadcast and zero dispatch side effects (4 `test_room_title.py` tests).
 
-Full result: **213 passed, 1 skipped** (including 10 native-picker tests, all mocking the subprocess boundary and never opening a real dialog).
+Full result: **217 passed, 1 skipped** (including 10 native-picker tests, all mocking the subprocess boundary and never opening a real dialog; including 4 room-rename tests).
 
 Real uvicorn + WebSocket smoke:
 

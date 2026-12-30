@@ -2,7 +2,8 @@
 
 [中文](./API_CONTRACT.md) | [English](./API_CONTRACT.en.md)
 
-> **Version**: v1.10 (v1.9 base + dynamic per-room model & reasoning effort `GET/PUT /api/rooms/{room_id}/agent-models...`; 100% backward compatible with v1.0–v1.9) | 2026-12-29  
+> **Version**: v1.11 (v1.10 base + owner-only room rename `PUT /api/rooms/{room_id}/title`; 100% backward compatible with v1.0–v1.10) | 2026-12-30  
+> **v1.11 contents**: adds owner-only room rename endpoint: `PUT /api/rooms/{room_id}/title` (`{"title": "..."}`, `extra="forbid"`; trimmed length 1..200, 422 on invalid input; 404 unknown room, 409 while deleting; identical trimmed title is an idempotent no-op with no version bump/audit/broadcast; on a real change writes a `room_title_updated` audit `{from,to}` and broadcasts the existing WS `room_updated`; see §11).  
 > **v1.10 contents**: adds dynamic per-room model & reasoning-effort APIs: `GET /api/rooms/{room_id}/agent-models` (readable by any valid token) and `PUT /api/rooms/{room_id}/agent-models/{agent_id}` (`owner` only); adapter capability declarations, `room_agent_models` persistence, DSH `--patch` overlays effective next turn, token usage recorded in `dispatch_completed` audits, and a new WS `agent_models_updated` event (see §10).  
 > **v1.9 contents**: adds owner-only `POST /api/dialogs/pick-paths`: a dedicated short-lived child process opens the native file/folder dialog (`tkinter.filedialog`), supporting `files` multi-select and `folder` single-select and returning validated absolute paths; `CREATE_NO_WINDOW`, ASCII-safe JSON, 180s timeout, and concurrency lock `409 PICKER_BUSY` (see §9).  
 > **v1.8 addendum (read-only preview relaxation)**: all rooms may preview project-root files (`root_kind="project"`) and any readable local file on any folder/drive (`root_kind="local"`) read-only; sensitive-file/secret/database/diary/data-dir and runtime-dir blacklists remain enforced (see §5.5)  
@@ -144,6 +145,7 @@
 | `POST` | `/api/rooms/{id}/new-stage` | `owner` only | `{"add_turns": 6, "stop_criteria?": "...", "starter?": "xiaoyu\|xiaoqi", "auto_resume": true}` | `{"room": Room, "stage_message": Message}` (keeps old stage dual-sign archive immutable, explicitly starts a new stage) |
 | `GET` | `/api/rooms/{id}/stages` | any valid token | - | `{"stages": [StageArchive, ...]}` |
 | `PUT` | `/api/rooms/{id}/permission-mode` | `owner` only | `{"permission_mode": "read_only\|workspace_rw\|full_rw", "confirm_full_rw": false, "write_scope?": [...]}` | `{"room": Room}` (mid-room escalation is audited and applies next turn; escalating to `full_rw` requires `confirm_full_rw=true`) |
+| `PUT` | `/api/rooms/{room_id}/title` | `owner` only | `{"title": "New room name"}` (`extra="forbid"`; see §11) | `{"room": Room}`; trimmed length 1..200, invalid 422, unknown room 404, deleting 409; same title is an idempotent no-op |
 | `GET` | `/api/rooms/{room_id}/agent-models` | Any valid token | - | `{"room_id": "...", "agents": [AgentModelEntry, ...]}` (Q1 locked, DSH switchable; fields and semantics in §10.1) |
 | `PUT` | `/api/rooms/{room_id}/agent-models/{agent_id}` | `owner` only | `{"model"?: string, "reasoning_effort"?: string}` (at least one field, unknown fields 422; see §10.2) | Persists the override and returns the same `{"room_id": "...", "agents": [...]}`; locked agent 409, unknown agent 404, invalid value 422 |
 
@@ -350,9 +352,9 @@ So both `AntigravityQ1Adapter` (Xiaoqi) and `HeadlessCliAdapter` (Xiaoyu) can au
 - `collab_mode_changed`: `{"event":"collab_mode_changed","room_id":"...","collab_mode":"sync|async_window","window_id":string|null,"barrier_id":string|null,"closer":string|null,"cancelled_dispatches":int,"room":Room}` (broadcast after mode switches, manual window opening, and automatic window opening; included in §4).
 - `room_deleted`: `{"event":"room_deleted","room_id":"..."}` (broadcast after the DB delete commits).
 
-### 7.4 Route completeness check (v1.10: 33 HTTP + 1 WebSocket = 34)
+### 7.4 Route completeness check (v1.11: 34 HTTP + 1 WebSocket = 35)
 
-This contract covers all 34 routes currently registered in `backend/main.py`: 27 HTTP routes in §3 (including `/collab-mode`, `/auto-parallel`, `/protocol-gate`, v1.8 `/config/paths` GET/PUT, v1.9 `/dialogs/pick-paths` and v1.10 `/agent-models` GET/PUT), 2 Q1 bridge HTTP routes in §5.1, 4 approval/write-scope HTTP routes in §5.3, and 1 WebSocket route in §4.
+This contract covers all 35 routes currently registered in `backend/main.py`: 28 HTTP routes in §3 (including `/collab-mode`, `/auto-parallel`, `/protocol-gate`, v1.8 `/config/paths` GET/PUT, v1.9 `/dialogs/pick-paths`, v1.10 `/agent-models` GET/PUT and v1.11 `/title` PUT), 2 Q1 bridge HTTP routes in §5.1, 4 approval/write-scope HTTP routes in §5.3, and 1 WebSocket route in §4.
 
 ---
 
@@ -538,3 +540,24 @@ This contract covers all 34 routes currently registered in `backend/main.py`: 27
 - `billion-context` state isolation: DSH child processes receive `BILI_SESSIONS_DIR=<DSH_HOME>/billion_context_sessions` so the plugin SQLite store is not shared with desktop DSH.
 - Token usage: parses and sums `usage` from DSH NDJSON `status/step_end` events and counts `tool_call` events; `dispatch_completed` audits record `configured_model`, `reasoning_effort`, and `token_usage` (`inputTokens` / `outputTokens` / `totalTokens` / `cacheReadTokens` / `cacheWriteTokens` / `reasoningTokens` / `steps` / `tool_calls`); responses and logs never expose secrets.
 - Implementation boundary: only whitelisted capability values are accepted; overlays are generated solely from the fixed profile baseline and validated parameters, never from client-supplied paths or arbitrary config; pytest uses fake child processes and never calls a real model.
+
+---
+
+## 11. Room Rename (v1.11, `owner` only)
+
+`PUT /api/rooms/{room_id}/title`
+
+- Auth: `owner` only (missing/wrong token 401, non-owner 403).
+- Request body (`extra="forbid"`):
+
+```json
+{"title": "New room name"}
+```
+
+- Validation and errors:
+  - `422`: missing `title`, non-string `title` (including `null`), unknown fields, empty after trim, or trimmed length > 200 characters;
+  - `404`: room does not exist;
+  - `409`: room is in the deletion flow.
+- Success returns `{"room": Room}` with the trimmed `title`; if the trimmed title equals the stored value, it is an idempotent no-op: no `version` bump, no audit row, no WS broadcast.
+- On an actual change: `version+1` and `updated_at` are updated, a `room_title_updated` audit is written (`{"from": "<old title>", "to": "<new title>"}`), and the existing WS `room_updated` event is broadcast (`{"event": "room_updated", "room": Room}`).
+- Only `title` (plus `version`/`updated_at` on change) and the audit row are touched; `room_type` / `status` / permissions / `workspace` / messages / reports / summary files are unchanged, and no dispatch is triggered.
