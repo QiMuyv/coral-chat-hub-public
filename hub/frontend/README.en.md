@@ -3,7 +3,7 @@
 **[中文](./README.md) | [English](./README.en.md)**
 
 > **Component**: Frontend SPA (React 18 + Vite 6)  
-> **Line**: v0.6.0  
+> **Line**: v0.6.1  
 > **API Contract**: Aligned with [`hub/API_CONTRACT.en.md`](../API_CONTRACT.en.md) (**v1.11**)  
 > **Default URL**: `http://127.0.0.1:5173` (loopback only, proxies backend `http://127.0.0.1:8765`)  
 > **Stack**: React 18 + Vite 6 + Lucide React + `react-markdown` / `remark-gfm` / `remark-math` / `rehype-katex` / `rehype-highlight`
@@ -11,7 +11,7 @@
 ## Key Features
 
 - **Real-time 3-role collaboration room**: Live WebSocket with graceful offline/HTTP indicator, task vs. free-chat room modes, turn progress, mid-flight interrupt/steering, pause/stop, and dual sign-off summary cards.
-- **Rich Markdown chat bubbles (`MarkdownBubble`)**: GFM tables, task lists, line breaks, syntax highlighting, GitHub Alerts (`NOTE/TIP/IMPORTANT/WARNING/CAUTION`), and KaTeX math (`$...$` / `$$...$$` with inline-dollar guards).
+- **Rich Markdown chat bubbles (`MarkdownBubble`)**: GFM tables, task lists, line breaks, syntax highlighting, GitHub Alerts (`NOTE/TIP/IMPORTANT/WARNING/CAUTION`), and KaTeX math (recommended `$...$` / `$$...$$` with inline-dollar guards; v0.6.1 adds the `utils/mathUtils.js` `normalizeMathMarkdown` dual-layer preprocessor that normalizes `\(...\)`/`\[...\]` to inline/standalone display math and fixes display spacing and list indentation while skipping code fences, inline code, unclosed/escaped content; `rehypeKatex` sets `throwOnError: false` and raw view keeps the original text).
 - **Read-only file preview modal (`FilePreviewModal`)**: Clicking `file://` links or `refs` chips queries `GET /api/rooms/{id}/file` (`Authorization: Bearer` only; UTF-8 text & validated raster images, fail-closed).
 - **Compact composer & native reference drawer (v0.5)**: Circular **`+`** button opens a frosted drawer (`Reference Files` multi-select / `Reference Folder` single-select) backed by owner-only `POST /api/dialogs/pick-paths` to invoke native Windows Explorer and attach removable path chips (click file chips to preview, folder chips to copy path); message `kind` collapses into a compact `Tag` icon menu; the redundant "Send as ..." label and manual `refs` input are removed, and `reply_to` is shown only for dual-sign kinds or when a value exists.
 - **Per-room model & reasoning-effort drawer (`AgentModelDrawer.jsx`, v0.5.2)**: Adds a circular frosted-glass four-point star (`✦`) button immediately right of `+`; the drawer renders dynamically from `agents[]` returned by `GET /api/rooms/{room_id}/agent-models`; locked agents show 🔒 and a reason, while switchable agents support a leftward cascading "Reasoning Effort" flyout (`off / low / high / max`) and model picker; `owner` saves via `PUT` effective next turn and updates sync live over WS `agent_models_updated`; the permission-tier trigger moves to the far right and opens leftward.

@@ -73,6 +73,12 @@ except Exception:  # pragma: no cover - standalone import fallback
 
 AGENTS = DEFAULT_AGENT_SENDERS
 VALID_MENTIONS = {"owner", *DEFAULT_AGENT_SENDERS}
+
+MATH_FORMAT_RULE = (
+    "数学公式统一使用行内 `$...$`、块级 `$$...$$`"
+    "（块级公式前后保留空行、独立成段，勿放入列表缩进内）；"
+    "请勿使用 `\\(...\\)` 或 `\\[...\\]`。"
+)
 AGENT_ALLOWED_KINDS = tuple(
     k
     for k in (
@@ -831,6 +837,8 @@ def build_turn_prompt_ex(
         if is_chat_room:
             sections.extend(
                 [
+                    f"- **数学公式排版**：{MATH_FORMAT_RULE}",
+                    "",
                     f"保持你的真实性格与长期记忆，自然回复主人与 {peer_name}；自由聊天室请始终保持 `\"reply_to\": null`（切勿填写或猜测 `msg_id`），且禁止输出 `ready_to_finish` / `approved_done`。末尾附且仅附一个 `coral-control` 块：",
                     "```coral-control",
                     f'{{"kind": "chat", "reply_to": null, "refs": [], "mentions": ["owner", "{other}"], "needs_owner_input": false}}',
@@ -840,6 +848,8 @@ def build_turn_prompt_ex(
         else:
             sections.extend(
                 [
+                    f"- **数学公式排版**：{MATH_FORMAT_RULE}",
+                    "",
                     f"保持你的真实性格与严谨度，结合上方增量继续推进任务。普通回复请保持 `\"reply_to\": null`（仅 `approved_done` / `approve_parallel` 时精确填对方 `msg_id`）。末尾附且仅附一个 `coral-control` 块：",
                     "```coral-control",
                     f'{{"kind": "{kind_choices_str}", "reply_to": null, "refs": [], "mentions": ["{other}"], "needs_owner_input": false, "owner_question": null}}',
@@ -1007,7 +1017,8 @@ def build_turn_prompt_ex(
                 "",
                 f"1. 始终保持你自己的真实性格与长期记忆，以轻松自然、有活人感的中文和主人及 {peer_name} 互动交流、答疑或闲聊。",
                 "2. **自由聊天室无需双签结案**：请始终保持 `\"reply_to\": null`（切勿填写或猜测 `msg_id`），请勿输出 `ready_to_finish` 或 `approved_done`，自然聊完本句即可。",
-                "3. **必须在回复最末尾附加且仅附加一个 `coral-control` JSON 代码块**（群聊展示时会自动隐藏）：",
+                f"3. **数学公式排版**：{MATH_FORMAT_RULE}",
+                "4. **必须在回复最末尾附加且仅附加一个 `coral-control` JSON 代码块**（群聊展示时会自动隐藏）：",
                 "```coral-control",
                 f'{{"kind": "chat", "reply_to": null, "refs": [], "mentions": ["owner", "{other}"], "needs_owner_input": false}}',
                 "```",
@@ -1025,7 +1036,8 @@ def build_turn_prompt_ex(
                 "",
                 f"1. 始终保持你自己的真实性格与长期记忆，结合以上群聊记录，以 `{agent}` 的身份给出专业、简洁、有实质推进的中文回复（面向主人与 {peer_name}）。",
                 f"2. 双签状态提示：{ready_hint}",
-                "3. **必须在回复最末尾附加且仅附加一个 `coral-control` JSON 代码块**（群聊展示时会自动隐藏该代码块）：",
+                f"3. **数学公式排版**：{MATH_FORMAT_RULE}",
+                "4. **必须在回复最末尾附加且仅附加一个 `coral-control` JSON 代码块**（群聊展示时会自动隐藏该代码块）：",
                 "```coral-control",
                 f'{{"kind": "{kind_choices_str}", "reply_to": null, "refs": [], "mentions": ["{other}"], "needs_owner_input": false, "owner_question": null}}',
                 "```",

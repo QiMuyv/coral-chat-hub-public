@@ -2304,7 +2304,7 @@ export default function App() {
             </div>
             <div>
               <h1>珊瑚交流群</h1>
-              <small>Coral Chat Hub · v0.6.0</small>
+              <small>Coral Chat Hub · v0.6.1</small>
             </div>
           </div>
           <div className="brand-actions">

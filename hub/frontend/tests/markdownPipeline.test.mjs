@@ -14,14 +14,16 @@ import {
   remarkGuardInlineMath,
   safeUrlTransform,
 } from '../src/utils/linkUtils.js';
+import { normalizeMathMarkdown } from '../src/utils/mathUtils.js';
 
 const REMARK_PLUGINS = [remarkGfm, remarkBreaks, remarkMath, remarkGuardInlineMath];
 const REHYPE_PLUGINS = [
-  rehypeKatex,
+  [rehypeKatex, { throwOnError: false }],
   [rehypeHighlight, { detect: false, ignoreMissing: true }],
 ];
 
-function renderMd(md) {
+function renderMd(md, { normalize = true } = {}) {
+  const content = normalize ? normalizeMathMarkdown(md) : md;
   return renderToStaticMarkup(
     React.createElement(
       ReactMarkdown,
@@ -77,7 +79,7 @@ function renderMd(md) {
           },
         },
       },
-      md
+      content
     )
   );
 }
@@ -111,10 +113,90 @@ test('renders inline and block KaTeX without highlight clobbering language-math'
   assert.doesNotMatch(html, /hljs-/);
 });
 
-test('does NOT convert \\(...\\) or \\[...\\] (owner decision 1=B)', () => {
-  const md = '保持原样 \\(x^2 + 1\\) 和 \\[\\frac{1}{2}\\]';
+test('converts \\(...\\) and \\[...\\] (Plan B dual-layer math compatibility)', () => {
+  const md = '行内 \\( x^2 + 1 \\) 和块公式 \\[\n\\frac{1}{2} + \\frac{1}{3}\n\\]';
+  const html = renderMd(md);
+  assert.match(html, /class="katex"/);
+  assert.match(html, /class="katex-display"/);
+  assert.doesNotMatch(html, /katex-error/);
+  assert.doesNotMatch(html, /\\\(|\\\[/);
+});
+
+test('normalizes list-indented and prose-glued multiline $$ blocks without KaTeX errors', () => {
+  // Prior raw pipeline threw katex-error / mangled list bullets on these exact shapes.
+  const tightListSample = '- 说明：\n  $$a = b\n  + c$$';
+  const rawTight = renderMd(tightListSample, { normalize: false });
+  assert.match(rawTight, /katex-error/);
+  const fixedTight = renderMd(tightListSample);
+  assert.match(fixedTight, /class="katex-display"/);
+  assert.doesNotMatch(fixedTight, /katex-error/);
+  assert.doesNotMatch(fixedTight, /\$\$/);
+
+  const inlineOpenListSample = '- 说明：$$\n  a = b\n  + c\n  $$';
+  const fixedInlineOpen = renderMd(inlineOpenListSample);
+  assert.match(fixedInlineOpen, /class="katex-display"/);
+  assert.doesNotMatch(fixedInlineOpen, /katex-error/);
+  assert.doesNotMatch(fixedInlineOpen, /\$\$/);
+
+  const alignedNumbered = '1. 推导：\n   $$\n   \\begin{aligned}\n   x &= 1 \\\\\n   y &= 2\n   \\end{aligned}\n   $$';
+  const fixedAligned = renderMd(alignedNumbered);
+  assert.match(fixedAligned, /class="katex-display"/);
+  assert.doesNotMatch(fixedAligned, /katex-error/);
+
+  const proseGlued = '公式如下：$$\n\\frac{a}{b} = c\n$$然后继续';
+  const fixedGlued = renderMd(proseGlued);
+  assert.match(fixedGlued, /class="katex-display"/);
+  assert.doesNotMatch(fixedGlued, /katex-error/);
+  assert.doesNotMatch(fixedGlued, /\$\$/);
+  assert.match(fixedGlued, /然后继续/);
+});
+
+test('preserves code spans, fenced blocks, escaped delimiters, triple $$$, and unclosed $$', () => {
+  const md = [
+    '行内代码 `\\(a+b\\)` 与 `\\[c+d\\]` 与 `` `$$e$$` `` 保持原样',
+    '',
+    '```markdown',
+    '\\(not math\\)',
+    '\\[not display\\]',
+    '$$',
+    'x = 1',
+    '$$',
+    '```',
+    '',
+    '~~~text',
+    '\\(tilde fence\\)',
+    '~~~',
+    '',
+    '双反斜杠转义 \\\\(x\\\\) 与 \\\\[y\\\\] 不转',
+  ].join('\n');
+  const norm = normalizeMathMarkdown(md);
+  assert.match(norm, /`\\\(a\+b\\\)`/);
+  assert.match(norm, /`\\\[c\+d\\\]`/);
+  assert.match(norm, /`` `\$\$e\$\$` ``/);
+  assert.match(norm, /\\\(not math\\\)/);
+  assert.match(norm, /\\\[not display\\\]/);
+  assert.match(norm, /\\\(tilde fence\\\)/);
+  assert.match(norm, /\\\\\(x\\\\\)/);
+  assert.match(norm, /\\\\\[y\\\\\]/);
+
   const html = renderMd(md);
   assert.doesNotMatch(html, /class="katex"/);
+
+  // Triple $$$ and unclosed $$ stay untouched and never crash the rest of the bubble.
+  assert.equal(normalizeMathMarkdown('连续 $$$ 保留'), '连续 $$$ 保留');
+  assert.doesNotMatch(renderMd('连续 $$$ 保留'), /class="katex"/);
+  assert.equal(normalizeMathMarkdown('未闭合 $$x + y\n\n后面正常'), '未闭合 $$x + y\n\n后面正常');
+  const unclosedHtml = renderMd('未闭合 $$x + y\n\n后面正常 $E=mc^2$');
+  assert.match(unclosedHtml, /class="katex"/);
+  assert.match(unclosedHtml, /后面正常/);
+});
+
+test('does not break blockquotes or leak normalized math into malformed fences', () => {
+  const bq = '> [!NOTE]\n> $$\n> x = 1\n> $$';
+  assert.equal(normalizeMathMarkdown(bq), bq);
+
+  const unclosedFence = '```text\n\\(stay literal\\)\n$$\na=1\n$$';
+  assert.equal(normalizeMathMarkdown(unclosedFence), unclosedFence);
 });
 
 test('guards single-dollar edge cases ($100, $PATH, $(cmd), $5 and $10, $HOME:$PATH)', () => {

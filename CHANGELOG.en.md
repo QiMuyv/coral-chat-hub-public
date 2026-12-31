@@ -3,7 +3,24 @@
 [中文](./CHANGELOG.md) | [English](./CHANGELOG.en.md)
 
 > This repository follows semantic-versioning-style release notes; the internal API contract version (`hub/API_CONTRACT.md`) is versioned independently.  
-> This file corresponds to the **sanitized public edition**: local paths, personal data, and internal document references have been removed; functionality matches v0.6.0.
+> This file corresponds to the **sanitized public edition**: local paths, personal data, and internal document references have been removed; functionality matches v0.6.1.
+
+## [v0.6.1] - 2026-12-31
+
+### Added
+- **Dual-layer math compatibility (Plan B)**: a new frontend pure preprocessor `hub/frontend/src/utils/mathUtils.js` (`normalizeMathMarkdown`) rewrites `\(...\)` to inline `$...$` and `\[...\]` to standalone display `$$...$$` before rendering (keeping blank lines around display blocks, handling multiline, adjacent display blocks and list indentation, while skipping code fences, inline code, unclosed/escaped math and blockquote lines); `MarkdownBubble.jsx` uses the preprocessor and sets `rehypeKatex` to `throwOnError: false` so math errors no longer crash an entire bubble; the `showRaw` source view keeps the original text.
+- **Unified math-format prompt rule**: `hub/xiaoqi_adapter/protocol.py` adds shared constant `MATH_FORMAT_RULE` and injects it into all four shared output templates (incremental chat / incremental task / full chat / full task), requiring `$...$` and `$$...$$`, with display formulas surrounded by blank lines and kept out of list indentation, and avoiding `\(...\)` / `\[...\]`.
+- **Test coverage**: `markdownPipeline.test.mjs` updates and expands regressions for `\(...\)`/`\[...\]`, multiline/adjacent/list-indented display math, code fences/inline code/unclosed/escaped cases and `throwOnError`; `test_protocol.py` adds 1 test asserting all four shared templates include the math format rule.
+
+### Fixed
+- **Math rendering robustness**: a math parse error in `MarkdownBubble` no longer crashes the whole bubble; the previously unsupported `\(...\)`/`\[...\]` forms are now auto-normalized for compatibility, while `$...$` / `$$...$$` remain the recommended syntax.
+
+### Changed
+- The sidebar version label and bilingual README / USER_GUIDE / backend README / frontend README / CHANGELOG are aligned to `v0.6.1`; the API contract remains **v1.11** (34 HTTP + 1 WS = 35 routes, no new API).
+- The sanitized public edition syncs v0.6.1 math compatibility, tests and bilingual docs while continuing to remove local paths, personal data, and internal document references.
+
+### Verification
+- Full backend `pytest backend/tests xiaoqi_adapter/tests -q`: **218 passed, 1 skipped**; frontend `node --test` **39 pass, 0 fail** and `npm run build` pass.
 
 ## [v0.6.0] - 2026-12-30
 

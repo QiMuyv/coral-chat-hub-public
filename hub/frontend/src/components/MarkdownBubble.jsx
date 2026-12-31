@@ -34,12 +34,13 @@ import {
   remarkGuardInlineMath,
   safeUrlTransform,
 } from '../utils/linkUtils.js';
+import { normalizeMathMarkdown } from '../utils/mathUtils.js';
 
 const REMARK_PLUGINS = [remarkGfm, remarkBreaks, remarkMath, remarkGuardInlineMath];
 // IMPORTANT: rehypeKatex MUST run before rehypeHighlight so <code class="language-math">
 // is transformed into KaTeX DOM before the syntax highlighter visits code blocks.
 const REHYPE_PLUGINS = [
-  rehypeKatex,
+  [rehypeKatex, { throwOnError: false }],
   [rehypeHighlight, { detect: false, ignoreMissing: true }],
 ];
 
@@ -375,6 +376,11 @@ function MarkdownBubbleInner({ content, showRaw, onOpenFile, onNotify, mode, roo
     [mode, onNotify, onOpenFile, roomId, token]
   );
 
+  const normalizedContent = useMemo(
+    () => normalizeMathMarkdown(safeContent),
+    [safeContent]
+  );
+
   if (showRaw) {
     return <pre className="bubble-content bubble-raw">{safeContent}</pre>;
   }
@@ -388,7 +394,7 @@ function MarkdownBubbleInner({ content, showRaw, onOpenFile, onNotify, mode, roo
           urlTransform={safeUrlTransform}
           components={components}
         >
-          {safeContent}
+          {normalizedContent}
         </ReactMarkdown>
       </div>
     </MarkdownErrorBoundary>

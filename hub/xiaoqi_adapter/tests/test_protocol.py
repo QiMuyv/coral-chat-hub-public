@@ -535,3 +535,61 @@ def test_parse_structured_reply_clears_invalid_reply_to_on_non_approval_kinds() 
     )
     assert '"reply_to": null' in inc.prompt
     assert "切勿填写或猜测" in inc.prompt
+
+
+def test_math_format_rule_included_in_all_shared_output_templates(tmp_path: Path) -> None:
+    messages = [
+        {"seq": 1, "msg_id": "m1", "sender": "owner", "kind": "chat", "content": "主人消息", "stage": 1},
+        {"seq": 2, "msg_id": "m2", "sender": "xiaoyu", "kind": "proposal", "content": "小雨消息", "stage": 1},
+    ]
+    common = {
+        "agent": "xiaoqi",
+        "messages": messages,
+        "turn_no": 3,
+        "memory_env": {"CORAL_DISABLE_MEMORY_INJECTION": "1"},
+    }
+    cache_index = tmp_path / "context_cache" / "R-20261226-10" / "index.md"
+    results = {
+        "incremental_chat": build_turn_prompt_ex(
+            room=_sample_room("chat"),
+            has_active_session=True,
+            last_delivered_seq=1,
+            **common,
+        ),
+        "incremental_task": build_turn_prompt_ex(
+            room=_sample_room("task"),
+            has_active_session=True,
+            last_delivered_seq=1,
+            **common,
+        ),
+        "bootstrap_chat": build_turn_prompt_ex(
+            room=_sample_room("chat"),
+            has_active_session=False,
+            last_delivered_seq=None,
+            context_cache_index_path=cache_index,
+            context_cache_latest_seq=2,
+            **common,
+        ),
+        "bootstrap_task": build_turn_prompt_ex(
+            room=_sample_room("task"),
+            has_active_session=False,
+            last_delivered_seq=None,
+            context_cache_index_path=cache_index,
+            context_cache_latest_seq=2,
+            **common,
+        ),
+    }
+    expected_modes = {
+        "incremental_chat": "incremental",
+        "incremental_task": "incremental",
+        "bootstrap_chat": "bootstrap_indexed",
+        "bootstrap_task": "bootstrap_indexed",
+    }
+    for name, res in results.items():
+        assert res.context_mode == expected_modes[name], name
+        prompt = res.prompt
+        assert "数学公式统一使用行内 `$...$`、块级 `$$...$$`" in prompt, name
+        assert "块级公式前后保留空行、独立成段，勿放入列表缩进内" in prompt, name
+        assert "请勿使用 `\\(...\\)` 或 `\\[...\\]`" in prompt, name
+        assert prompt.count("请勿使用 `\\(...\\)` 或 `\\[...\\]`") == 1, name
+        assert "coral-control" in prompt, name

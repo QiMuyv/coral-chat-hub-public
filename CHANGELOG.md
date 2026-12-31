@@ -3,7 +3,24 @@
 [中文](./CHANGELOG.md) | [English](./CHANGELOG.en.md)
 
 > 本仓库采用语义化版本风格的发布说明；内部接口契约版本（`hub/API_CONTRACT.md`）独立编号。  
-> 本文件对应**公开脱敏版**：已移除本机路径、个人数据与内部文档引用，功能与 v0.6.0 一致。
+> 本文件对应**公开脱敏版**：已移除本机路径、个人数据与内部文档引用，功能与 v0.6.1 一致。
+
+## [v0.6.1] - 2026-12-31
+
+### 新增
+- **数学公式双层兼容（Plan B）**：前端新增 `hub/frontend/src/utils/mathUtils.js`（`normalizeMathMarkdown`），在渲染前把 `\(...\)` 规范为行内 `$...$`、把 `\[...\]` 规范为独立块级 `$$...$$`（块级公式前后保留空行、独立成段，兼容多行、相邻块级与列表缩进；自动跳过代码围栏、行内代码、未闭合/转义公式与引用块行）；`MarkdownBubble.jsx` 接入预处理器并将 `rehypeKatex` 设为 `throwOnError: false`，公式异常不再导致整段气泡崩溃；`showRaw` 源码视图保持原文。
+- **统一提示词数学排版约束**：`hub/xiaoqi_adapter/protocol.py` 新增共享常量 `MATH_FORMAT_RULE`，注入全部四套共享输出模板（增量聊天 / 增量任务 / 全面聊天 / 全面任务），要求统一使用 `$...$` 与 `$$...$$`，块级公式前后留空行、独立成段，不使用 `\(...\)` 或 `\[...\]`。
+- **测试覆盖**：前端 `markdownPipeline.test.mjs` 更新并扩充 `\(...\)`/`\[...\]`、多行/相邻/列表缩进块级公式、代码围栏/行内代码/未闭合/转义与 `throwOnError` 回归；后端 `test_protocol.py` 新增 1 项断言四套共享模板均包含数学排版约束。
+
+### 修复
+- **数学公式渲染健壮性**：`MarkdownBubble` 数学公式解析异常时不再导致整段气泡崩溃；旧版明确不转换的 `\(...\)`/`\[...\]` 现改为自动兼容转换，推荐写法仍为 `$...$` / `$$...$$`。
+
+### 变更
+- 侧边栏版本标识与中英双语 README / USER_GUIDE / backend README / frontend README / CHANGELOG 统一升级至 `v0.6.1`；接口契约保持 **v1.11**（34 HTTP + 1 WS = 35 条路由，无新增 API）。
+- 公开脱敏版同步 v0.6.1 数学公式兼容、测试与双语文档，继续移除本机路径、个人数据与内部文档引用。
+
+### 验证
+- 后端全量 `pytest backend/tests xiaoqi_adapter/tests -q`：**218 passed, 1 skipped**；前端 `node --test` **39 pass, 0 fail**、`npm run build` 通过。
 
 ## [v0.6.0] - 2026-12-30
 
